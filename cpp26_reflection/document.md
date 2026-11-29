@@ -718,7 +718,7 @@ void example(int p) {
 
 ### 関数
 
-`id-expression`に指定されている名前が関数名である場合でその関数がオーバーロードされていなければ、掬映式の結果はそのメンバを表現する映象です。このとき、その関数が`delete`されていてもその関数の映象を取得できます。
+`id-expression`に指定されている名前が関数名である場合でその関数がオーバーロードされていなければ、掬映式の結果はその関数を表現する映象です。このとき、その関数が`delete`されていてもその関数の映象を取得できます。
 
 ```cpp
 void f();
@@ -1154,8 +1154,10 @@ std::string name1 = identifier_of(^^S);             // ok、ADL
 そして、即値オブジェクト（コンパイル時専用の値）は次のいずれかの使用法がなされている必要があります
 
 1. `constexpr`変数もしくは、そのサブオブジェクトに関連付けられている
-2. 定数テンプレートパラメータもしくは、そのサブオブジェクトに関連付けられている
+2. テンプレートパラメータオブジェクトもしくは、そのサブオブジェクトに関連付けられている
 3. 定数式の評価中に生存期間が満了するオブジェクト
+
+テンプレートパラメータオブジェクトとは静的ストレージに配置された非`volatile`かつ`const`なオブジェクトのことで、クラス型のオブジェクトを定数テンプレートパラメータ（NTTP）に指定した時にNTTP値の背後に生成される実体となるオブジェクトの事です。ほぼNTTP値の事だと思って差し支えないはずです。テンプレートパラメータオブジェクトは独立しており、異なるNTTP値は異なるオブジェクトを示します。
 
 ```cpp
 consteval int plus1(int x) { return x + 1; }
@@ -1196,7 +1198,33 @@ int main() {
 }
 ```
 
-ここまでの例においても、この制限を回避するために`consteval`関数や`constexpr`変数を使用していました。
+即値オブジェクトやその参照は即時関数コンテキスト（immediate function context）内からのみ使用することができます。即時関数コンテキストとは`consteval`関数（一部の昇格される`constexpr`関数）の呼び出し式や呼び出し内、`if consteval { ... }`内、あるいは`constexpr`変数の初期化式のように定数式で実行されることが確実な場所の事です。
+
+```cpp
+consteval void f(std::meta::info r) {}
+void g(std::meta::info r) {}
+constexpr void h(std::meta::info r) {}
+
+int main() {
+  constexpr auto r = ^^f; // ok
+
+  f(r); // ok
+  g(r); // ng、実行時文脈
+  h(r); // ng、constexpr関数呼び出し
+
+  if consteval {
+    auto r1 = r; // ok
+  } else {
+    auto r2 = r; // ng、確実な実行時文脈
+  }
+
+  constexpr auto r3 = r; // ok、確実なコンパイル時文脈
+}
+```
+
+ここまでの例においても、このような制限を回避するために`consteval`関数や`constexpr`変数を使用していました。
+
+また、このような性質によりコンパイル時専用の値はコンパイル時にのみ存在し、実行時バイナリに残りません。
 
 # アノテーション
 
@@ -1546,21 +1574,1391 @@ void g() {
 }
 ```
 
-# メタ関数
+# 標準ライブラリのメタ関数
+
+リフレクション機能におけるソースコード情報の詳細なクエリはライブラリが用意する専用の関数で行います。これらの関数は映象（`std::meta::info`型）を受け取り、それが表現するものに関する処理を実行し、結果を表現する映象などを返します。また、すべての関数が`consteval`関数であり、コンパイル時にのみ使用可能です。
+
+これらの関数はメタ関数（Metafunctions）と呼ばれます。メタ関数はすべて`<meta>`ヘッダ内で`std::meta`名前空間内に配置されています。
+
+今までは型特性（type trait）の事をテンプレートメタプログラミングの文脈での関数とみなしてメタ関数と呼ぶことがありましたが、`std::meta::info`を受け取るこちらのメタ関数は本来の意味での関数です。メタプログラミングの文脈でのみ使用するという意味では両者は同じようなものなので、あえて同じ呼び名を使用しているのかもしれません。
+
+この章では、文章中で`std::meta`名前空間を指定する際に`std::`を省略して`meta`から始めることにします。例えば`std::meta::info`は`meta::info`のようになります。また、サンプルコードでは先頭（暗黙の`import std;`のあと）で`using namespace std::meta`をしてあるものとして名前空間指定を省略します。
 
 ## エラーハンドリング
 
-## `std::meta::access_context`
+メタ関数の中には関数の仕様としてエラーを報告するものがあります。典型的には引数の`meta::info`が表現するものが必要なものと異なる場合です。
+
+例えばここまで出てきた例の中だと、宣言の映象からアノテーションを取得する`meta::annotations_of()`は引数に取る映象がアノテーションを付与できるものを表現している必要があり、そうでない場合（コンセプトや構造化束縛ばど）はエラーになると説明していました。
+
+```cpp
+annotations_of(^^std::integral);  // ng、コンセプトはアノテーションを付与できない
+```
+
+このような場合のメタ関数のエラー報告は例外を使用して行われます。このために、C++26では例外送出（`throw`式）と補足（`try`-`catch`）の定数式対応が行われています。
+
+したがって、メタ関数のエラーは`try`-`catch`でハンドルすることができます。
+
+```cpp
+consteval bool example() {
+  try {
+    annotations_of(^^std::integral);  // 例外を送出する
+  } catch (...) {
+    // ここにくる
+    return true;
+  }
+
+  return false;
+}
+
+static_assert(example()); // ok、trueを返す
+```
+
+コンパイル時の例外送出と補足はほぼ実行時と同様に動作します。
+
+捕捉されない例外が発生した場合、実行時はプログラムが終了されますが、コンパイル時はコンパイルエラーとなります。コンパイル中に送出された例外はすべて補足されなければなりません。したがって、メタ関数のエラーとはコンパイル時に例外が捕捉されなかったことによるコンパイルエラーです。
+
+```cpp
+consteval bool example() {
+  annotations_of(^^std::integral);  // ng、捕捉されない例外が送出される
+
+  return false;
+}
+
+static_assert(example()); // example()の定数実行過程でエラー
+```
+
+メタ関数が送出する例外オブジェクトの型は`meta::exception`という専用の例外型です。
+
+```cpp
+consteval bool example() {
+  try {
+    annotations_of(^^std::integral);  // 例外を送出する
+  } catch (std::logic_error e) {
+    return false;
+  } catch (std::meta::exception e) {
+    // ここにくる
+    return true;
+  }
+
+  return false;
+}
+
+static_assert(example()); // ok、trueを返す
+```
+
+`meta::exception`は`std::execption`の派生クラスであり、次のようなインターフェースが定義されています
+
+```cpp{style=cppstddecl}
+namespace std::meta {
+  class exception : public std::exception {
+  private:
+    optional<string> what_;     // 説明専用
+    u8string u8what_;           // 説明専用
+    info from_;                 // 説明専用
+    source_location where_;     // 説明専用
+
+  public:
+    consteval exception(u8string_view what, info from,
+                        source_location where = source_location::current()) noexcept;
+
+    consteval exception(string_view what, info from,
+                        source_location where = source_location::current()) noexcept;
+
+    exception(const exception&) = default;
+    exception(exception&&) = default;
+
+    exception& operator=(const exception&) = default;
+    exception& operator=(exception&&) = default;
+
+    constexpr const char* what() const noexcept override;
+    consteval u8string_view u8what() const noexcept;
+    consteval info from() const noexcept;
+    consteval source_location where() const noexcept;
+  };
+}
+```
+
+`meta::exception`のコンストラクタはすべて`consteval`であり、コンパイル時にしか構築できません。コンストラクタ引数の`what`にはエラー理由・詳細を表す文字列を指定し、`from`にはエラー送出元の関数の映象を指定します。`what`の文字列としては`char8_t`文字列（UTF-8文字列）にも対応しています。
+
+ただし、`std::string_view`を受け取る方の文字列はUTF-8エンコーディングによる文字列に変換可能である必要があり、そうでない場合はコンパイルエラーになります（これは例外送出ではない）。`std::string_view`を受け取るコンストラクタでは、受け取った`what`を保持するとともに、それをUTF-8文字列に変換したものもの保持します。
+
+自分でメタ関数を作成する場合は、そのエラー報告のために`meta::exception`を手動で構築することになると思います。
+
+メンバ関数の`.what()`と`.u8what()`はコンストラクタ引数の`what`由来の文字列をそれぞれ返します。標準のメタ関数から送出された例外でもエラー詳細の文字列が得られるはずですが、内容は実装定義です。
+
+`.from()`と`.where()`もコンストラクタ引数で受け取ったものを返します。標準のメタ関数では`.from()`はその例外を送出した関数の映象を返し、`.where()`はその関数が呼び出されたソースコード地点に関する`std::source_location`の値を返します。
+
+```cpp
+#include <meta>
+
+consteval bool example() {
+  try {
+    annotations_of(^^std::integral);  // 例外を送出する
+  } catch (std::meta::exception e) {
+    const auto from = e.from();
+    const auto where = e.where();
+
+    contract_assert(from == ^^annotations_of);  // ✔
+    contract_assert(where.line() == 7);         // ✔
+
+    return true;
+  }
+
+  return false;
+}
+
+static_assert(example()); // ok
+```
+
+`meta::exception`がどのようなメンバを持つのかは実装定義ですが`meta::info`の値をメンバに持つことにはなるはずなので、`meta::info`と同じくコンパイル時専用の値になり、実行時に持ち越すことはできないはずです。
+
+この章でのメタ関数の説明における「エラーになる」という言葉は、この`meta::exception`を送出するという意味で使用します。ただし、メタ関数の評価に伴って送出される例外は必ずしも`meta::exception`だけではなく、標準ライブラリ内の他のものやユーザー提供のものを使用する場合にそれらが送出する例外はそのまま送出されます。
+
+## アドレス取得可能な関数
+
+標準ライブラリの関数（関数テンプレートも含む）はアドレス取得可能（addressable function）であると指定されているものを除いて、そのアドレスを取得することはできません。
+
+さらに、アドレス取得可能と指定されている標準ライブラリの関数以外の関数（関数テンプレート）は、その関数自身あるいはその関数に関連するものに関する映象を取得できるかどうか、あるいはどのように取得できるかが未規定とされています。ここでの未規定はコンパイルエラーになる可能性も含みます。
+
+アドレス取得可能ではない関数に関する映象は実装によっては取得できる場合もあるかもしれませんが、それは保証された動作ではなく、移植性（コンパイラ間、バージョン間）がありません。そのような動作に依存したプログラムは基本的に回避するべきです。
+
+これによる影響は関数自身を掬映できない他に、`meta::members_of(^^std)`のような列挙や、関数引数の映象から`meta​::​has_identifier()`が何を返すかわからないことや`meta​::​identifier_of()`などによって識別子名を取得できないことなどがあります。
+
+アドレス取得可能と指定されている標準ライブラリの関数は実際には非常に少なく（iostreamのマニピュレータくらい）、ほとんどの標準ライブラリ関数は映象を取得できないと思っておいた方がいいかもしれません。
+
+```cpp
+^^std::ranges::transform; // 動作は未規定
+```
+
+なお、`<meta>`で定義されているメタ関数は特に指定がない場合アドレス取得可能な関数です。
+
+また関連して、標準ライブラリのクラス・クラステンプレート特殊化の`private`メンバに対するリフレクション映象を取得できるかどうか、あるいはどのように取得できるかも未規定とされています。
+
+## `std::is_is_reflection`
+
+早速`<meta>`にあるものではないですが、`<type_traits>`に関連する型特性として`std::is_is_reflection<T>`が追加されます。
+
+```cpp{style=cppstddecl}
+namespace std {
+  template<class T>
+  struct is_reflection;
+
+  template<class T>
+  constexpr bool is_reflection_v = is_reflection<T>::value;
+}
+```
+
+これは、`T`が`meta::info`の場合のみ`value`が`true`となる型特性です。
+
+```cpp
+static_assert(std::is_reflection_v<int> == false);
+static_assert(std::is_reflection_v<std::meta::info>);
+```
+
+## オーバーロードされた演算子の映象の判別
+
+```cpp{style=cppstddecl}
+namespace std::meta {
+  enum class operators {
+    ...
+  };
+  using enum operators; // std::metaから直接アクセスできる
+
+  consteval operators operator_of(info r);
+  consteval string_view symbol_of(operators op);
+  consteval u8string_view u8symbol_of(operators op);
+}
+```
+
+`meta::operator_of(r)`は、`r`が演算子を表現している場合にそれを識別するための列挙値（`meta::operators`の値）を返す関数です。
+
+この関数は`r`が演算子（関数または関数テンプレート）を表現していない場合にエラーになります。
+
+`meta::symbol_of(op)`、`meta::u8symbol_of(op)`は、`meta::operators`の列挙値`op`からその演算子に対応する名前文字列を返す関数です。戻り値は`std::string_view`（`u8`の方は`std::u8string_view`）で返されます。
+
+この関数は`op`の値が`meta::operators`の定義済みの列挙子ではない場合にエラーになります。
+
+`meta::operators`列挙型には現在C++で使用可能かつオーバーロード可能な演算子に対応する列挙値が全て定義されており（あまりに長いのでここでは省略します・・・）、それに対応する演算子文字列が規定されています。
+
+`meta::symbol_of(op)`などから得られる演算子文字列は、コード上でその演算子を使用する際の表記と同じものです（例えば`<<`や`==`など）。
+
+```cpp
+struct Point {
+  int x, y;
+
+  // 演算子オーバーロードの定義
+  bool operator==(const Point&) const = default;
+  Point operator+(const Point& rhs) const {
+    return {x + rhs.x, y + rhs.y};
+  }
+};
+
+// グローバル関数としての演算子オーバーロード
+Point operator*(int scalar, const Point& p) {
+  return {scalar * p.x, scalar * p.y};
+}
+
+int main() {
+  // Point::operator==
+  {
+    constexpr info r_eq = ^^Point::operator==;
+    constexpr operators op_eq = operator_of(r_eq);
+
+    std::println("{}", symbol_of(op_eq));
+  }
+  // Point::operator+
+  {
+    constexpr info r_add = ^^Point::operator+;
+    constexpr operators op_add = operator_of(r_add);
+    
+    std::println("{}", symbol_of(op_add));
+  }
+  // ::operator*
+  {
+    constexpr info r_mul = ^^operator*;
+    constexpr operators op_mul = operator_of(r_mul);
+    
+    std::println("{}", symbol_of(op_mul));
+  }
+}
+```
+```
+==
++
+*
+```
+
+`std`名前空間の演算子はすべてアドレス取得可能な関数ではないため、映象を取得できるかどうか、取得した際に何が得られるのかは未規定です。そのため、ここでの関数で使用できるかは分かりません。
+
+演算子の映象を取得できるのはオーバーロード可能なものに限定されるため、そうでないもの（例えば`^^`）は取得できず、`meta::operators`列挙型にも対応する列挙子や演算子文字列は定義されていません。
+
+## 識別子名の取得
+
+これらの関数は、映象からその表現しているものがもつ名前を取得するものです。
+
+```cpp{style=cppstddecl}
+namespace std::meta {
+  consteval bool has_identifier(info r);
+
+  consteval string_view identifier_of(info r);
+  consteval u8string_view u8identifier_of(info r);
+
+  consteval string_view display_string_of(info r);
+  consteval u8string_view u8display_string_of(info r);
+
+  consteval source_location source_location_of(info r);
+}
+```
+
+> `meta::has_identifier(r)`
+
+`meta::has_identifier(r)`は`r`が表現しているものが名前を持っている場合に`true`を返す関数です。この関数は主に、後続の`meta::identifier_of()`で名前文字列を取得できるかどうかを判定するのに使用します。
+
+ここでの名前とは規格内で識別子（identifier）と呼ばれているもので、主に何らかの宣言によって導入される識別子が対象です。
+
+何らかの宣言に対して付加された規格上の識別子ではないもの以外でも、次のものに対しては`false`を返します
+
+- 名前のついていないもの
+- テンプレートの特殊化
+    - `std::vector`に対して`std::vector<int>`など
+    - クラス、関数、変数、エイリアスすべて
+- CV修飾のついてる型名
+- コンストラクタ、デストラクタ、演算子オーバーロード、変換関数
+- 複数の名前を持つ関数引数
+- パラメータパック展開によって導入された変数や引数
+- 構造化束縛宣言のパック導入によって導入された構造化束縛（パック名）
+
+```cpp
+static_assert(has_identifier(^^std));
+// グローバル名前空間は名前がない
+static_assert(has_identifier(^^::) == false);
+
+static_assert(has_identifier(^^int) == false);
+// CV修飾付きの型はfalse
+static_assert(has_identifier(^^const int) == false);
+static_assert(has_identifier(^^int volatile) == false);
+
+// テンプレートはtrue
+static_assert(has_identifier(^^std::vector));
+// テンプレートの特殊化はfalse
+static_assert(has_identifier(^^std::vector<int>) == false);
+
+template<typename... Ts>
+void example(Ts... pack) {
+  constexpr auto r = ^^Ts...[0];  // ok、型の映象
+  static_assert(has_identifier(r) == false);
+}
+
+int main() {
+  example(0, 1);
+}
+```
+```cpp
+void f(int);
+
+constexpr auto r = parameters_of(^^f)[0];
+
+// 名前がない
+static_assert(has_identifier(r) == false);
+
+void f(int a);
+
+static_assert(has_identifier(r));
+
+void f(int a);
+
+// 名前は単一
+static_assert(has_identifier(r));
+
+void poison() {
+  void f(int b);
+}
+
+// 名前が複数
+static_assert(has_identifier(r) == false);
+```
+
+> `meta::identifier_of(r)`
+> `meta::u8identifier_of(r)`
+
+`meta::identifier_of(r)`は`r`が表すものの名前の文字列を返します。`meta::u8identifier_of()`の場合は文字列はUTF-8エンコーディングで返されます。どちらの場合も、戻り値型は`std::(u8)string_view`ですが、null終端されていることが保証されています。
+
+この関数が返す名前については`meta::has_identifier()`と一貫しており、`meta::has_identifier(r)`が`false`となるようなものの名前を取得できません。
+
+`meta::has_identifier(r)`が`false`を返す場合、あるいは`r`の識別子が指定のエンコーディングで表現可能ではない場合、この関数はエラーになります。
+
+```cpp
+int main() {
+  int local = 0;
+
+  std::println("{}", identifier_of(^^std));
+  std::println("{}", identifier_of(^^std::vector));
+  std::println("{}", identifier_of(^^local));
+}
+```
+```
+std
+vector
+local
+```
+
+> `meta::display_string_of(r)`
+> `meta::u8display_string_of(r)`
+
+これらの関数も`r`の表現するものの名前文字列を返す関数です。ただし、どのような文字列を返すのかは実装定義とされており、「可能であれば表現される構成要素を識別するのに適した文字列を返すべき」ことが推奨されています。
+
+```cpp
+int main() {
+  int local = 0;
+
+  std::println("{}", display_string_of(^^std));
+  std::println("{}", display_string_of(^^std::vector));
+  std::println("{}", display_string_of(^^local));
+}
+```
+
+GCC17（執筆時点での開発版）での出力例
+
+```
+std
+template<class, class> class std::vector
+local
+```
+
+この関数には`meta::has_identifier()`によるような制限が無いため、`meta::identifier_of()`では取得できないものにも使用できる可能性があります。ただしこれも実装定義です。
+
+```cpp
+void f(int a);
+void f(int b);
+
+int main() {
+  std::println("{}", display_string_of(^^::));
+  std::println("{}", display_string_of(^^const int volatile));
+  std::println("{}", display_string_of(^^std::vector<int>));
+  std::println("{}", display_string_of(parameters_of(^^f)[0]));
+}
+```
+GCC17（執筆時点での開発版）での出力例
+
+```
+::
+const volatile int
+std::vector<int>
+<parameter a of void f(int)>
+```
+
+`meta::identifier_of()`（`meta::has_identifier()`）の制限や、この`meta::display_string_of()`の存在などの理由は、識別子の名前を文字列として表示するということがそれほど簡単ではないことによります。
+
+例えば、ある名前を表示するときにそのスコープをどこまで表示すべきか（ローカル変数やクラスメンバにその親の関数やクラスのスコープを付加すべきか？）や、`const`の位置（`const int` vs `int const`）など、名前文字列の取得にはそれぞれのプログラマが調整したくなるような項目が多数あります。
+
+このような名前のフォーマットの正規化の問題を回避するために、`meta::identifier_of()`は最低限の名前（曖昧さのない識別子のみ）を取得するための関数として用意されており、`meta::display_string_of()`は映象が何を表現しているのかを判別可能な文字列を取得するための関数として用意されています。
+
+> `meta::source_location_of(r)`
+
+`meta::source_location_of(r)`は`r`が表現する対象のソースコード位置情報を`std::source_location`型の値で返す関数です。
+
+ただし、`r`が次のいずれかのものを表現している場合、空のソースコード情報を返します
+
+- クラス型・列挙型以外の型（組み込み型や配列型）
+- グローバル名前空間
+- データメンバ記述
+
+これに該当しない場合でも、この関数が返す`std::source_location`の値は実装定義とされており、「`r`が評価コンテキストから到達可能な定義を持つエンティティを表す場合、定義に対応する値を返すべき」ことが推奨されています。とはいえおそらく、突拍子もない値を返したりはしないはずで、行数や列数のカウントや関数名などが多少異なる程度だとは思われます。
+
+```cpp
+void f();
+
+struct S {};
+
+int main() {
+  {
+    constexpr auto loc = source_location_of(^^f);
+    std::println("{}:{}", loc.line(), loc.column());
+  }
+  {
+    constexpr auto loc = source_location_of(^^S);
+    std::println("{}:{}", loc.line(), loc.column());
+  }
+  {
+    constexpr auto loc = source_location_of(^^std::vector);
+    std::println("{}:{}", loc.line(), loc.column());
+  }
+}
+```
+
+GCC17（執筆時点での開発版）での出力例
+
+```
+10:6
+12:8
+3270:36
+```
+
+## クエリ
+
+
+
+### 映象の変換
+
+これらの関数は、映象をその中身に応じて別の映象へ変換するものです。
+
+```cpp{style=cppstddecl}
+namespace std::meta {
+  consteval info type_of(info r);
+  consteval info object_of(info r);
+  consteval info constant_of(info r);
+}
+```
+
+> `meta::type_of(r)`
+
+`meta::type_of(r)`は`r`の表現するものの型を表現する映象を返します。
+
+`r`は何かしら型を持つものを表現している必要があり、そうでない場合はエラーになります。`r`がコンストラクタやデストラクタを表現している場合もエラーになります。
+
+```cpp
+void f(int);
+
+consteval void example() {
+  int n = 0;
+
+  auto r1 = type_of(^^n);   // ok
+  auto r2 = type_of(^^f);   // ok
+  auto r3 = type_of(^^r2);  // ok
+}
+```
+
+型自体は型を持たないため、型の映象に対してもエラーになります。
+
+```cpp
+type_of(^^int); // ng
+```
+
+> `meta::object_of(r)`
+
+`meta::object_of(r)`は、変数や参照の映象からそれらが示すオブジェクトの映象を取得する関数です。
+
+この関数は`r`に応じて次のいずれかの映象を返します
+
+- `r`がオブジェクトを表現している場合: `r`
+- `r`が参照を表現している場合: その参照が指すオブジェクトの映象
+- `r`が変数を表現している場合: その変数によって宣言されたオブジェクトの映象
+
+この関数は、`r`が次のいずれかを表現する映象ではない場合にエラーになります
+
+- 静的ストレージに配置されたオブジェクト
+- 静的ストレージに配置されたオブジェクトを宣言または参照する変数。ただし、その変数が参照`R`である場合は次のいずれかを満たす
+    - `R`は定数式で使用可能
+    - `R`の生存期間は現在評価中の定数式内で開始されている
+
+この関数の返す事の出来るオブジェクトとは、静的ストレージに配置されたものでなくてはなりません。
+
+```cpp
+int x = 0;
+int& y = x;
+
+static_assert(^^x != ^^y);  // それぞれ異なる変数の映象
+static_assert(object_of(^^x) == object_of(^^y));  // 同じオブジェクトを指している
+
+void example() {
+  constexpr int n = 0;
+  constexpr auto r = object_of(^^x);  // ng、ローカル変数
+}
+```
+
+> `meta::constant_of(r)`
+
+`meta::constant_of(r)`は`r`が定数値や定数式で使用可能オブジェクトなどを表現している場合にその定数値の映象を取得する関数です。
+
+この関数は`r`に応じて次のいずれかの映象を返します
+
+- `r`がアノテーションを表現している場合: そのアノテーションの値
+- `r`の表現しているものの型が配列型である場合: `r`が表現する配列を静的ストレージに配置したもの
+- `r`の表現しているものの型が関数型である場合: その関数
+- `r`が何らかの定数値: その定数値
+
+この関数は`r`が上記いずれのものにも該当しない場合にエラーになります。
+
+これは例えば定数変数などの定数を表す変数等の映象からその定数値を取りだすのに使用でき、この関数の戻り値はそのような定数値を直接保持した映象になります。
+
+```cpp
+constexpr int x = 10;
+constexpr int y = 10;
+
+static_assert(^^x != ^^y);
+static_assert(constant_of(^^x) == constant_of(^^y));
+```
+
+### クラスメンバのアクセス範囲
+
+これらの関数は、クラスメンバの映象に対してそのアクセス範囲の判定を行います。
+
+```cpp{style=cppstddecl}
+namespace std::meta {
+  consteval bool is_public(info r);
+  consteval bool is_protected(info r);
+  consteval bool is_private(info r);
+}
+```
+
+`r`がクラスメンバまたは無名のビットフィールドを表現するものであるとき、これらの関数は次の場合に`true`を返します
+
+- `meta::is_public(r)`: そのアクセス範囲が`public`
+- `meta::is_protected(r)`: そのアクセス範囲が`protected`
+- `meta::is_private(r)`: そのアクセス範囲が`private`
+
+いずれにも該当しない場合は`false`を返します。
+
+`r`がクラスメンバではないようなものを表現していても、エラーにはならず単に`false`を返します。これは、`meta::info`を受け取って何らかの判定を行った結果の`bool`値を返すクエリ関数に共通の動作でもあります。
+
+```cpp
+struct S {
+  int m_;
+
+protected:
+  void f() {}
+
+private:
+  int n_;
+
+  void example() {
+    static_assert(is_public(^^m_));
+    static_assert(is_protected(^^f));
+    static_assert(is_private(^^n_));
+  }
+};
+```
+
+### 仮想関数
+
+これらの関数はクラスの仮想関数に関連するプロパティの判定を行います。
+
+```cpp{style=cppstddecl}
+namespace std::meta {
+  consteval bool is_virtual(info r);
+  consteval bool is_pure_virtual(info r);
+  consteval bool is_override(info r);
+  consteval bool is_final(info r);
+}
+```
+
+これらの関数は次の場合に`true`を返し、そうでない場合は`false`を返します
+
+- `meta::is_virtual(r)`: 次のいずれかの場合
+    - `r`が仮想関数を表現している
+    - `r`が、`B`が`D`の仮想基底クラスであるような直接の基底クラス関係`(D, B)`を表現している
+- `meta::is_pure_virtual(r)`: `r`が純粋仮想関数を表現している
+- `meta::is_override(r)`: `r`が他の関数をオーバーライドしているメンバ関数を表現している
+- `meta::is_final(r)`: `r`が`final`クラスもしくは`final`メンバ関数を表現している
+
+これらの関数は、仮想メンバ関数についてだけでなく、クラスそのものについても名前に応じた判定を行う場合があります。
+
+```cpp
+struct B {
+  virtual void f() = 0;
+};
+
+struct D final : B {
+  void f() override {}
+};
+
+static_assert(is_virtual(^^D::f));
+static_assert(is_pure_virtual(^^B::f));
+static_assert(is_override(^^D::f));
+static_assert(is_final(^^D));
+```
+
+### 関数のプロパティ
+
+これらの関数は、関数に対して指定可能なプロパティの判定を行います。
+
+```cpp{style=cppstddecl}
+namespace std::meta {
+  consteval bool is_deleted(info r);
+  consteval bool is_defaulted(info r);
+  consteval bool is_user_provided(info r);
+  consteval bool is_user_declared(info r);
+  consteval bool is_explicit(info r);
+  consteval bool is_noexcept(info r);
+}
+```
+
+これらの関数は次の場合に`true`を返し、そうでない場合は`false`を返します
+
+- `meta::is_deleted(r)`: `r`が削除された関数を表現している場合
+- `meta::is_defaulted(r)`: `r`がデフォルト指定された関数を表現している場合
+- `meta::is_user_provided(r)`: `r`がユーザーによって提供された関数を表現している場合
+- `meta::is_user_declared(r)`: `r`がユーザーによって宣言された関数を表現している場合
+- `meta::is_explicit(r)`: `r`が`explicit`指定されたメンバ関数を表現している場合 
+- `meta::is_noexcept(r)`: 次のいずれかの場合
+    - `r`が`noexcept`な関数型を表現している
+    - `r`が例外を送出しない例外指定をもつ関数を表現している
+
+`meta::is_explicit()`と`meta::is_noexcept()`の場合、それぞれの条件を満たしていても、それが関数テンプレートであるならば`false`を返します。これは、`noexcept(bool)`や`explicit(bool)`などのように、テンプレートが特殊化された時でないと取得できないプロパティである可能性があるためです。
+
+### 映象種別の判定
+
+```cpp{style=cppstddecl}
+namespace std::meta {
+}
+```
+
+
+### CV/参照修飾
+
+```cpp{style=cppstddecl}
+namespace std::meta {
+}
+```
+
+### ストレージ情報
+
+```cpp{style=cppstddecl}
+namespace std::meta {
+}
+```
+
+### リンケージ
+
+```cpp{style=cppstddecl}
+namespace std::meta {
+}
+```
+
+### 型の完全性
+
+```cpp{style=cppstddecl}
+namespace std::meta {
+}
+```
+
+### エンティティ種別
+
+```cpp{style=cppstddecl}
+namespace std::meta {
+}
+```
+
+### 関数種別
+
+```cpp{style=cppstddecl}
+namespace std::meta {
+}
+```
+
+### 関数引数
+
+```cpp{style=cppstddecl}
+namespace std::meta {
+}
+```
+
+### 
+
+```cpp{style=cppstddecl}
+namespace std::meta {
+}
+```
+
+### テンプレート
+
+```cpp{style=cppstddecl}
+namespace std::meta {
+}
+```
+
+### 値とオブジェクト 
+
+```cpp{style=cppstddecl}
+namespace std::meta {
+}
+```
+
+### メンバ 
+
+```cpp{style=cppstddecl}
+namespace std::meta {
+}
+```
+
+### 親のスコープ 
+
+```cpp{style=cppstddecl}
+namespace std::meta {
+}
+```
+
+### エイリアス解除
+
+```cpp{style=cppstddecl}
+namespace std::meta {
+}
+```
+
+### テンプレート引数
+
+```cpp{style=cppstddecl}
+namespace std::meta {
+}
+```
+
+## アクセスコンテキストとアクセシビリティ
 
 ## 式のリフレクションと値/オブジェクトのリフレクション
 
-We for now restrict the space of reflectable values to those of structural type in order to meet two requirements:
+掬映演算子によって式の値の映象を直接取得することはできませんでした。式の値やオブジェクトの映象は専用のメタ関数によって取得することができます。
 
-## 関数仮引数
+```cpp{style=cppstddecl}
+namespace std::meta {
+  template<class T>
+  consteval info reflect_constant(T expr);
+  
+  template<class T>
+  consteval info reflect_object(T& expr);
+  
+  template<class T>
+  consteval info reflect_function(T& fn);
+}
+```
+
+### `meta::reflect_constant()`
+
+`meta::reflect_constant(expr)`は定数式`expr`の結果の定数値を表現する映象を取得する関数です。
+
+この関数の使用時はまず、式の型`T`は次の事を満たす必要があります
+
+- `std::is_copy_constructible_v<T>`が`true`
+- `T`は参照型ではない
+- `T`はCV修飾されていない構造的な型
+
+`V`と`TCls`を次のように定義して
+
+- `V`:
+    - `T`がクラス型の場合: 式`expr`の値とテンプレート引数として等価なオブジェクト
+    - それ以外の場合: `expr`の結果の値
+- `TCls`: `template<T P> struct TCls;`の様に導入されるテンプレート
+
+戻り値は`meta::template_arguments_of(^^TCls<V>)[0]`を返します。
+
+この関数は、`TCls<V>`のテンプレート特殊化が有効ではない場合にエラーになります。
+
+```cpp
+template<auto D>
+struct A { };
+
+struct N { int x; };
+struct K { const char* p; };
+
+constexpr info r1 = reflect_constant(42);
+static_assert(is_value(r1));  // 値の映象
+static_assert(r1 == template_arguments_of(^^A<42>)[0]);
+
+constexpr info r2 = reflect_constant(N{42});
+static_assert(is_object(r2)); // オブジェクトの映象
+static_assert(r2 == template_arguments_of(^^A<N{42}>)[0]);
+
+constexpr info r3 = reflect_constant(K{nullptr});
+constexpr info r4 = reflect_constant(K{"ebab"});  // ng、文字列リテラルへのポインタが含まれている
+```
+
+文字列リテラルのポインタはNTTP値の内部に保持することが禁止されているため（翻訳単位を跨いだ際にアドレスの一致が保証されないため）、`meta::reflect_constant()`が返す映象が保持する定数値もこれを保持することはできません。なお、後述の`meta::reflect_constant_string()`を用いると文字列リテラルを保持した映象を得ることができます。
+
+### `meta::reflect_object()`
+
+`meta::reflect_object(expr)`は`expr`の示すオブジェクトの映象を取得する関数です。
+
+この関数の使用時はまず、式の型`T`はオブジェクト型である必要があります。
+
+戻り値は`expr`の結果に指定されるオブジェクトの映象を返します。
+
+この関数は、`expr`の結果オブジェクトが型`T&`のNTTPとして使用するのに適していない場合にエラーになります。
+
+この関数の主な用途は、サブオブジェクト（配列要素や非静的メンバ変数）の映象を取得することです。そのような映象は掬映演算子だとオペランドが式になってしまうことで取得できません。
+
+```cpp
+struct S {
+  int n;
+};
+
+consteval void example() {
+  constexpr int p[2] = {0, 1};
+  constexpr S s{ .n = 0 };
+
+  auto r1 = ^^p[1]; // ng、式の掬映
+  auto r2 = reflect_object(p[1]); // ok
+
+  auto r3 = ^^s.n;  // ng、式の掬映
+  auto r4 = reflect_object(s.n);  // ok
+}
+```
+
+`meta::reflect_constant()`もクラス型の式に対してはオブジェクトの映象を取得することができますが、そちらの場合はそれをコピーした別の（おそらく映象内に保持される）オブジェクトの映象となります。一方、`meta::reflect_object()`の場合は既に生存期間にあるオブジェクトの直接の（コピーではない）映象を取得することができます。
+
+```cpp
+struct S {
+  int n;
+};
+
+constexpr S s{ .n = 0 };
+
+void example() {
+  constexpr auto r1 = reflect_constant(s);
+  constexpr auto r2 = reflect_object(s);
+  constexpr auto r3 = object_of(^^s);
+  
+  static_assert(r1 != r3);
+  static_assert(r2 == r3);
+}
+```
+
+このような性質のため、参照型のNTTPに対してオブジェクト参照として`meta::substitute()`することができます。
+
+```cpp
+template <int &>
+void fn();
+
+int n = 0;
+constexpr auto r = substitute(^^fn, {reflect_object(n)}); // ok
+```
+
+### `meta::reflect_function()`
+
+`meta::reflect_function(expr)`は`expr`の示す関数の映象を取得する関数です。
+
+この関数の使用時はまず、式の型`T`は関数型である必要があります。
+
+戻り値は`expr`の結果に指定される関数の映象を返します。
+
+この関数は、`expr`の結果オブジェクトが型`T&`のNTTPとして使用するのに適していない場合にエラーになります。
+
+関数`f()`に対して`^^f`でも関数の詠唱を取得することはできます。この関数ではそれに加えて、関数ポインタなどを通してその参照のみが利用可能な場合に参照から関数の映象を取得することができます。
+
+```cpp
+void f(int) {}
+
+consteval void example(void (*fp)(int)) {
+  auto r1 = ^^fp;   // ok、変数の映象
+  auto r2 = ^^*fp;  // ng、式の掬映
+  auto r3 = reflect_function(*fp);  // ok
+
+  contract_assert(r1 != r3);  // ✔
+}
+
+int main() {
+  example(f);
+}
+```
+
+## `meta::access_context`
+
+```cpp{style=cppstddecl}
+namespace std {
+}
+```
+
+## 映象からの値の取り出し
+
+`meta::extract<T>(r)`は、映象`r`から型`T`の値を取得する関数です。
+
+```cpp{style=cppstddecl}
+namespace std::meta {
+  template<class T>
+  consteval T extract(info r);
+}
+```
+
+`std::remove_cv_t<T>`を`U`とすると、この呼び出しは以下の処理と等価になります
+
+```cpp
+if constexpr (is_reference_type(^^T)) {
+  return extract-ref<T>(r);
+} else if (is_nonstatic_data_member(r) || is_function(r)) {
+  return extract-member-or-function<U>(r);
+} else {
+  return extract-value<U>(constant_of(r));
+}
+```
+
+登場する3つの関数は動作を規定するための説明専用のものです。要約すると、`meta::extract<T>(r)`は`T`と`r`に応じて次の3つの取り出しのいずれかを行います
+
+1. 参照の取り出し
+2. メンバポインタ・関数ポインタの取り出し
+3. 定数値の取り出し
+
+まず1つ目は、`T`が参照型の場合です。
+
+```cpp
+template<class T>
+consteval T extract-ref(info r);  
+```
+
+`extract-ref<T>(r)`は`r`に応じて次のいずれかの参照を返します。
+
+- `r`がオブジェクトを表現する場合: そのオブジェクトへの参照
+- それ以外の場合: `r`が表現する変数によって宣言または参照されているオブジェクトへの参照
+
+この関数は次の条件のいずれかが満たされない場合、エラーになります
+
+1. `r`が`U`の変数またはオブジェクトを表現している
+2. `std::is_convertible_v<std::remove_reference_t<U>(*)[],​ std::remove_reference_t<​T>(​*)[]>`
+    - `U -> T`の変換は修飾変換のみが許容される
+3. `r`が変数を表現している場合
+    - その変数は定数式において使用可能である、もしくは
+    - その変数の生存期間は現在評価中の1つの定数式の内部で開始されている
+
+```cpp
+constexpr int global_var = 100;
+
+int main() {
+  // 変数の映象から、実体への参照 (const int&) を取得する
+  constexpr const int& ref_var = extract<const int&>(^^global_var);
+
+  static_assert(&ref_var == &global_var);
+  static_assert(ref_var == 100);
+}
+```
+
+2つ目は、`r`があるクラスの非静的メンバもしくは関数を表現している場合です。
+
+```cpp
+template<class T>
+consteval T extract-member-or-function(info r);
+```
+
+`extract-member-or-function<T>(r)`は次のどちらかを返します
+
+- `T`がポインタ型の場合: `r`が表現する関数のポインタ値
+- それ以外の場合: `r`が表現する非静的メンバ変数または関数のメンバポインタ値
+
+この関数は次の条件のいずれにも該当しない場合、エラーになります
+
+1. `r`がクラス`C`の直接のメンバである非静的メンバ変数を表現していて、その型が`X`であり、`T`と`X C::*`が類似の型であり、かつ`std::is_convertible_v<X C​::​*, T>`が`true`である場合
+2. `r`がクラス`C`の直接のメンバである暗黙的オブジェクト引数を取る関数（型は`F`もしくは`F noexcept`）を表現し、かつ`T`が`F C::*`である場合
+3. `r`が非メンバ関数、静的メンバ関数、あるいは明示的オブジェクト引数を取る関数（型は`F`もしくは`F noexcept`）を表現し、かつ`T`が`F*`である場合
+
+```cpp
+struct Person {
+  int age;
+  int speak() const { return age; }
+};
+
+void global_func() {}
+
+int main() {
+  // 非静的メンバの映象からメンバ変数ポインタを取り出す
+  {
+    constexpr int Person::* mem_ptr = extract<int Person::*>(^^Person::age);
+  
+    Person p{.age = 25};
+    assert(p.*mem_ptr == 25); // ✔
+  }
+  
+  // 非静的メンバの映象からメンバ関数ポインタを取り出す
+  {
+    constexpr int (Person::*mem_ptr)() = extract<int (Person::*)()>(^^Person::speak);
+  
+    Person p{.age = 25};
+    assert((p.*mem_ptr)() == 25); // ✔
+  }
+
+  // 通常の関数から関数ポインタ (void(*)()) を抽出
+  {
+    constexpr void (*fn_ptr)() = extract<void(*)()>(^^global_func);
+  
+    assert(fn_ptr == &global_func); // ✔
+  }
+}
+```
+
+最後はそれ以外の場合で、`r`が何かしらの定数値を表現し、`T`が非参照型の場合です。
+
+```cpp
+template<class T>
+consteval T extract-value(info r);
+```
+
+`R == r`となるような`meta::info`型の定数式を`R`とすると、`extract-value<T>(r)`は`static_cast<T>([:R:])`を返します。
+
+`r`が表す値またはオブジェクトの型を`V`として、この関数は次の条件のいずれにも該当しない場合、エラーになります
+
+1. `V`がポインタ型であり
+    - `T`と`V`が類似の型である、もしくは
+    - `T`と`V`が共にポインタ型であり、`std::is_convertible_v<V, T>`が`true`
+2. `V`がポインタ型ではなく、`T`と`V`のCV修飾を除いた型がが同一である場合
+3. `V`が配列型、`T`がポインタ型であり、`std::remove_extent_t<V>*`と`T`が類似の型であり、かつ`r`が表現する値が`T`へ変換可能である場合
+4. `V`がクロージャ型、`T`がポインタ型であり、`r`が表現する値が`T`に変換可能である場合
+
+```cpp
+enum class Color {
+  Red = 5,
+  Blue = 10 
+};
+
+int main() {
+  // 定数値の映象から定数値 (int) を取り出し
+  {
+    constexpr info r = reflect_constant(42);
+    constexpr int val = extract<int>(r);
+    static_assert(val == 42);
+  }
+
+  // 列挙子の映象からその値 (Color) を抽出
+  {
+    constexpr info r = ^^Color::Red;
+    constexpr Color color_val = extract<Color>(r);
+    static_assert(color_val == Color::Red);
+  }
+}
+```
+
+## コンパイル時配列の静的ストレージへの昇格
+
+```cpp{style=cppstddecl}
+namespace std {
+  template<ranges::input_range R>
+  consteval const ranges::range_value_t<R>* define_static_string(R&& r);
+
+  template<ranges::input_range R>
+  consteval span<const ranges::range_value_t<R>, N> define_static_array(R&& r);
+
+  template<class T>
+  consteval const remove_cvref_t<T>* define_static_object(T&& r);
+}
+```
+
+これらの関数はコンパイル時の文字列や配列を外部リンケージを持つ静的ストレージに昇格させ、実行時に持ち越すことができるようにするものです。
+
+C++20で`std::vector`や`std::string`をコンパイル時に使用できるようになりましたが、コンパイル時に確保されたメモリ領域はコンパイル時に解放されなければならないという制約によってコンパイル時`std::vector`等を実行時に持ち越すことはできず、それによる使用制限がありました（コンパイル時専用の値とほぼ同じ制限）。
+
+リフレクションにおいては、コンパイル時の`std::vector`・`std::string`を頻繁に使用するため、この制限はかなり問題になります。しかし、コンパイル時の動的メモリ領域をどのように実行時に持ち越すのかという問題の解決はC++26には間に合いません（興味があればNon-transient allocationというワードで調べてみてください）。
+
+これらの関数はそのための過渡的な措置として導入されたもので、コンパイル時の動的メモリ領域にあるものを別途静的ストレージ（グローバル変数）を用意してそこにコピーして保持するということをやってくれる関数です。
+
+```cpp
+constexpr auto f() -> std::vector<int> { return {1, 2, 3}; }
+
+int main() {
+  constexpr auto cvec1 = f();  // ng
+  constexpr auto cvec2 = define_static_array(f());  // ok
+
+  std::println("{}", cvec2);  // ok、実行時に使用可能
+}
+```
+```
+[1, 2, 3]
+```
+
+文字列リテラルをNTTPとして使用可能にする例
+
+```cpp
+template <const char *P>
+struct C { };
+
+const char msg[] = "strongly in favor";
+
+C<msg> c1;                          // ok
+C<"nope"> c2;                       // ng
+C<define_static_string("yay")> c3;  // ok
+```
+
+また、詳細は後述しますが、展開分（expansion statements）における`std::vector`（`std::string`でも）を使用する際の制限を回避するために必須となります。
+
+```cpp
+constexpr auto f() -> std::vector<int> { return {1, 2, 3}; }
+
+consteval void example() {
+  using namespace std::meta;
+
+  // コンパイルエラーになる
+  template for (constexpr int I : f()) {
+    ...
+  }
+
+  // こちらはok
+  template for (constexpr int I : define_static_array(f())) {
+    ...
+  }
+}
+```
+
+### `std::is_string_literal()`
+
+`std::is_string_literal(p)`はポインタ`p`が文字列リテラルを指しているかを判定する関数です。
+
+```cpp{style=cppstddecl}
+namespace std {
+  consteval bool is_string_literal(const char* p);
+  consteval bool is_string_literal(const wchar_t* p);
+  consteval bool is_string_literal(const char8_t* p);
+  consteval bool is_string_literal(const char16_t* p);
+  consteval bool is_string_literal(const char32_t* p);
+}
+```
+
+これらの関数はいずれも、渡されたポインタ`p`が定数式で使用可能な文字列リテラルあるいはその部分文字列を指している場合に`true`を返します。
+
+```cpp
+consteval void example() {
+  std::string str = "test";
+
+  contract_assert(std::is_string_literal(str.data()) == false); // ✔
+  contract_assert(std::is_string_literal("test"));              // ✔
+}
+
+int main() {
+  example();
+}
+```
+
+これらの関数は`std::define_static_string()`の実装において、文字列を静的記憶域期間にコピーする際に終端文字（`\0`）を二重に付加することを避けるために、文字列リテラルを検出して終端しないようにするために使用されます。
+
+### `meta::reflect_constant_string()`, `meta::reflect_constant_array()`
+
+`meta::reflect_constant_string()`, `meta::reflect_constant_array()`は、コンパイル時の範囲からその長さの情報を含んだ静的配列オブジェクトの映象を取得する関数です。
+
+```cpp{style=cppstddecl}
+namespace std::meta {
+  template<ranges::input_range R>
+  consteval info reflect_constant_string(R&& r);
+
+  template<ranges::input_range R>
+  consteval info reflect_constant_array(R&& r);
+}
+```
+
+> `meta::reflect_constant_string(r)`
+
+`ranges​::​range_value_t<R>`を`CharT`とすると、まず`CharT`は文字型である必要があります。そして、`V`と`P`を次のように定義して
+
+- `V`: `CharT`のパック
+    - パックの要素は`r`の各要素に対応する
+    - `r`が文字列リテラルオブジェクトである場合、末尾のnull文字は含まれない
+- `P`: `const CharT[sizeof...(V) + 1]`型のテンプレートパラメータオブジェクト
+    - `{V..., CharT()}`で初期化される（null終端される）
+
+戻り値は`^^P`（静的文字列の映象）を返します。
+
+`P`はテンプレートパラメータオブジェクトであるため、ほぼクラス型の定数テンプレートパラメータ（NTTP）と同じような扱いになります。例えば、全く同じ引数を用いても異なる関数呼び出しでは異なるオブジェクト（静的文字列）の映象を返す可能性があります。
+
+> `meta::reflect_constant_array(r)`
+
+`ranges​::​range_value_t<R>`を`U`、`remove_all_extents_t<U>`を`T`とすると、まず次の事を満たす必要があります
+
+- `T`は構造的な型である
+- `std::copy_constructible<T>`
+- `U`が配列型でない場合、`is_constructible_v<T, ranges​::​range_reference_t<R>>`が`true`
+
+そして、`V`と`P`を次のように定義して
+
+- `V`: `meta::info`のパック
+    - `r`と同じサイズを持つ
+    - `r`のi番目の要素を指すイテレータを`it`とすると、パックの各要素は次のどちらか
+        - `U`が配列型: `meta::reflect_constant_array(*it)`
+        - それ以外: `meta::reflect_constant(static_cast<T>(*it))`
+- `P`: `r`（`V`）のサイズに応じて次のいずれか
+    - `0 < sizeof...(V)`の場合: `const T[sizeof...(V)]`型のテンプレートパラメータオブジェクト
+        - `i ∈ [0, sizeof...(V))`について、`P[i]`のオブジェクトが`V...[i]`の表現するオブジェクトとテンプレート引数として等価となる
+    - それ以外の場合: `{}`で初期化された`const std::array<T, 0>`型のテンプレートパラメータオブジェクト
+
+戻り値は`^^P`（静的配列の映象）を返します。
+
+分岐が多いのは、配列の配列のような構造に対応するためです。配列の配列（の配列...）の場合は再帰的に`meta::reflect_constant_array()`を適用します（つまり、”静的配列の映象の静的配列”の映象（の静的配列の映象...））。
+
+この関数は次の場合にエラー（例外送出）になります
+
+- `r`やそのイテレータに関する操作によって例外が送出される場合
+- `meta::reflect_constant()`の引数の評価、`meta::reflect_constant_array()`の評価によって例外が送出される場合
+- `meta::reflect_constant()`の呼び出しによって例外（`meta​::​exception`）が送出される場合
+
+この2つの関数は`std::define_static_string()`と`std::define_static_array()`に対してより低レイヤーなもので、それらの関数の次のような問題を回避するものです
+
+- `std::define_static_string()`が文字列ポインタ（`const char*`など）を返す事でサイズ情報が失われる
+- `std::define_static_array()`が`std::span<T>`を返す事でパックとして使用できない
+
+どちらも、テンプレートの文脈（定数テンプレートパラメータやパラメータパック展開など）にそのまま接続できないことで使いにくさが生じるものです。
+
+これらの関数に対して昇格させた配列の映象を返す事によって、後述のスプライス式（`[: r :]`）を使用できるようになることで昇格させた配列をテンプレートの文脈へ引き渡しやすくなります。
+
+```cpp
+// NTTPで使用可能な固定長文字列型
+template <size_t N>
+struct FixedString {
+  char data[N] = {};
+
+  constexpr FixedString(char const(&str)[N]) {
+    std::ranges::copy(str, str+N, data);
+  }
+};
+
+template <FixedString S>
+struct Test { };
+
+using A = Test<"foo">;  // ok
+
+// どちらも、サイズを推定できない
+using B = Test<define_static_string("foo")>;  // ng
+using C = [:substitute(^^Test, {reflect_constant(define_static_string("foo"))}):];  // ng
+
+// サイズを取得できるようになる
+using D = Test<[:reflect_constant_string("foo"):]>; // ok
+using E = [:substitute(^^Test, {reflect_constant_string("foo")}):]; // ok
+```
+
+スプライス式（`[: r :]`）の詳細は後述しますが、ここでは映象`r`の表現するものを取り出してコード要素として埋め込むようなものだと思ってください。
+
+`meta::substitute(r, v)`はテンプレートの映象`r`に対して`v`の映象の表現するものをテンプレートパラメータとして置換したテンプレートの特殊化の映象を返すものです。
+
+```cpp
+// 配列の構造体（Struct of Arrays）クラスの例
+template <class T>
+struct SoaVector {
+  // 配列ストレージ
+  Pointers pointers_;
+  ...
+  
+  // Pointers型の非静的メンバ（=各配列）のリフレクションを列挙
+  static constexpr auto ptr_mems1 = define_static_array(nsdms(^^Pointers));
+  static constexpr auto ptr_mems2 = reflect_constant_array(nsdms(^^Pointers));
+  ...
+
+  auto operator[](size_t idx) const {
+    // 構造化束縛でのパック導入とconstexpr構造化束縛
+    constexpr auto [...M] = [: ptr_mems1 :]; // ng、spanをパックへ変換できない
+    constexpr auto [...M] = [: ptr_mems2 :]; // ok、配列はパックへ変換できる
+
+    // メンバ配列からidx番目の要素を引き当てて配列で返す
+    // 畳み込み式によって一文で展開する
+    return std::array{pointers_.[:M:][idx]...};
+  }
+};
+```
+
+`nsdms()`は後述する`meta::nonstatic_data_members_of()`の略記で、受け取ったクラス型の映象からそのクラスの非静的メンバ変数の映象を取得するものです。
+
+### `std::define_static_string()`、`std::define_static_array()`、`std::define_static_object()`
+
+```cpp{style=cppstddecl}
+namespace std {
+  template<ranges::input_range R>
+  consteval const ranges::range_value_t<R>* define_static_string(R&& r);
+
+  template<ranges::input_range R>
+  consteval span<const ranges::range_value_t<R>, N> define_static_array(R&& r);
+
+  template<class T>
+  consteval const remove_cvref_t<T>* define_static_object(T&& t);
+}
+```
+
+> `std::define_static_string(r)`
+
+この呼び出しは、`meta::extract<const ranges::range_value_t<R>*>(meta::reflect_constant_string(r))`の実行と等価になります。制約等は`meta::reflect_constant_string()`に準じます。
+
+戻り値型は文字型のポインタで、例えば`char`文字範囲に対して`const char*`になります。このポインタの指す文字列の実体は静的ストレージに配置されています。
+
+この関数の返す文字列はnull終端されたものですが、`r`がすでにnull終端されている文字列である場合に二重で終端することはありません。
+
+> `std::define_static_array(r)`
+
+この呼び出しは次のような処理と等価になります
+
+```cpp
+using T = ranges::range_value_t<R>;
+
+meta::info array = meta::reflect_constant_array(r);
+if (meta::is_array_type(meta::type_of(array))) {
+  return span<const T, N>(meta::extract<const T*>(array),
+                          meta::extent(meta::type_of(array)));
+} else {
+  return span<const T, N>(static_cast<const T*>(nullptr), 0);
+}
+```
+
+制約等は`meta::reflect_constant_array()`に準じます。特に、ここでの`T`は構造的な型である必要があります。
+
+戻り値型の`std::span<T, N>`の`N`は次のように決まります
+
+- `std::ranges​::​size(r)`が定数式で実行可能な場合: `static_cast<size_t>(std::ranges​::​size(r))`
+- それ以外の場合: `std::dynamic_extent`
+
+戻り値は静的ストレージに配置された配列を参照する`std::span`を返し、その配列には`r`の各要素がコピーされています。
+
+> `std::define_static_object(t)`
+
+この呼び出しは次のような処理と等価になります
+
+```cpp
+using U = remove_cvref_t<T>;
+
+if constexpr (meta::is_class_type(^^U) || meta::is_union_type(^^U)) {
+  return addressof(meta::extract<const U&>(
+                   meta::reflect_constant(std::forward<T>(t))));
+} else if constexpr (meta::is_array_type(^^U)) {
+  return addressof(meta::extract<const U&>(
+                   meta::reflect_constant_array(std::forward<T>(t))));
+} else {
+  // 数値型や列挙型など
+  return define_static_array(span(addressof(t), 1)).data();
+}
+```
+
+ここでの`U`は構造的な型である必要があります。
+
+戻り値は静的ストレージに配置されたオブジェクトのポインタで、そのオブジェクトは`t`をコピーしたものです。
+
+この関数は単一オブジェクトを扱うための`std::define_static_array(r)`の特別な場合でもあります。
+
+## エイリアスの扱い
+
+https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p2996r13.html#handling-aliases
+
+## memo
+
+[Note 2: Many of the functions specified in namespace std​::​meta have semantics that can be affected by the completeness of class types represented by reflection values. For such functions, for any reflection r such that dealias(r) represents a specialization of a templated class with a reachable definition, the specialization is implicitly instantiated ([temp.inst]).
 
 
-## メタ関数
-
+Let F denote a standard library function or function template. Unless F is designated an addressable function, it is unspecified if or how a reflection value designating the associated entity can be formed. For any value p of type meta​::​info that represents a reflection of a parameter of F, it is unspecified if has_identifier(p) returns true or false, and if meta​::​has_identifier(p) is true, then the ntmbs produced by meta​::​identifier_of(p) and meta​::​u8identifier_of(p) is unspecified.
+[Note 3: For example, it is possible that std​::​meta​::​members_of will not return reflections of standard library functions that an implementation handles through an extra-linguistic mechanism. — end note]
 
 # `[: r :]` - スプライス式
 
@@ -1598,12 +2996,32 @@ constexpr auto j = e<([:^^h:])>;  // OK
 - テンプレートパラメータ宣言での使用
 - 指示付き初期化における指示子としての使用
 
-# expansion statement
+# リフレクションを支援する言語機能
 
-# `consteval`ブロック
+## expansion statement
 
+## `consteval`ブロック
+
+> Hence this proposal also introduces constraints on constant evaluation as follows…
+
+First, consteval blocks (from [P3289R1]) have the property that their evaluation must occur and must succeed in a valid C++ program. We require that a programmer can count on those evaluations occurring exactly once and completing at translation time.
+
+Second, we sequence consteval blocks within the lexical order. Specifically, we require that the evaluation of a non-dependent consteval block occurs before the implementation checks the validity of source constructs lexically following them.
 
 # `define_aggregate`
+
+```cpp{style=cppstddecl}
+namespace std::meta {
+  struct data_member_options;
+  
+  consteval info data_member_spec(info type, data_member_options options);
+  
+  consteval bool is_data_member_spec(info r);
+  
+  template<reflection_range R = initializer_list<info>>
+  consteval info define_aggregate(info type_class, R&& mdescrs);
+}
+```
 
 injected declaration
 
@@ -1611,6 +3029,8 @@ characteristic sequence
 
 injected declarationの生成は副作用（translation environment
 `consteval`ブロックではないコア定数式から注入宣言（injected declaration）が生成されることを禁止する。
+
+https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p2996r13.html#reachability-and-injected-declarations
 
 \clearpage
 
