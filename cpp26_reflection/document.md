@@ -528,7 +528,7 @@ consteval void example() {
 
 名前探索によって型エイリアスが見つかった場合、掬映式の結果は次のようになります
 
-1. 見つかった宣言のいずれかがテンプレートパラメータ`T`である場合、`T`の基底エンティティを表現する詠唱
+1. 見つかった宣言のいずれかがテンプレートパラメータ`T`である場合、`T`の基礎エンティティを表現する詠唱
 2. それ以外の場合、名前探索で見つかった全ての宣言のターゲットスコープが同一であるなら、その型エイリアスを表現する映象
 
 型エイリアスの掬映は、エイリアス先の型ではなく型エイリアスそのものを表す映象を取得します。
@@ -892,6 +892,8 @@ namespace AliasNS = ::std;
 static_assert(^^::std != ^^AliasNS);
 static_assert(^^:: == parent_of(^^::std));
 ```
+
+エンティティというのは規格用語ですが、おおむね何らかの宣言によって名前を付けて導入することができるものの事を指します。
 
 `std::meta::dealias()`はエイリアスを表現する映象に対して、エイリアスを解除した（エイリアス先の）ものを表現する映象を取得するメタ関数で、`std::meta::parent_of(r)`は`r`の表現するものが所属するスコープの映象を取得するメタ関数です。
 
@@ -1734,9 +1736,9 @@ static_assert(example()); // ok
 
 また関連して、標準ライブラリのクラス・クラステンプレート特殊化の`private`メンバに対するリフレクション映象を取得できるかどうか、あるいはどのように取得できるかも未規定とされています。
 
-## `std::is_is_reflection`
+## `std::is_reflection`
 
-早速`<meta>`にあるものではないですが、`<type_traits>`に関連する型特性として`std::is_is_reflection<T>`が追加されます。
+早速`<meta>`にあるものではないですが、`<type_traits>`に関連する型特性として`std::is_reflection<T>`が追加されます。
 
 ```cpp{style=cppstddecl}
 namespace std {
@@ -2034,9 +2036,44 @@ GCC17（執筆時点での開発版）での出力例
 3270:36
 ```
 
+## エイリアスの解除
+
+掬映式による映象の取得時などにはエイリアスとそれが指すものの区別がされているため、映象はエイリアスそのものを表現することができます。しかし、`meta::info`として処理する場合は逆にエイリアスとそれが指すものを統一的に扱いたい場合も多いため、簡単にエイリアスを解除する方法が用意されています。
+
+```cpp{style=cppstddecl}
+namespace std::meta {
+  consteval info dealias(info r);
+}
+```
+
+この関数は、`r`に応じて次のいずれかの映象を返します
+
+- `r`が何らかのエイリアスを表現している場合: そのエイリアスをすべて辿った先にある非エイリアスなものの映象
+- それ以外の場合: `r`
+
+この関数は`r`が非エイリアスの映象である場合にもエラーにならずに`r`をそのまま返します。そして、`r`がエイリアスを表現している場合はそのエイリアスを再帰的にすべて解除したものの映象を返します。
+
+```cpp
+using X = int;
+using Y = X;
+
+// エイリアスとその先の型の映象は異なるもの
+static_assert(^^Y != ^^int);
+
+static_assert(dealias(^^int) == ^^int);
+static_assert(dealias(^^X) == ^^int);
+static_assert(dealias(^^Y) == ^^int);
+```
+
+この関数が返すのは規格用語でいうと、`r`が表現するエンティティに対してその基礎となるエンティティ（underlying entity）の映象であり、エンティティとその基礎となるエンティティが異なるものをエイリアスとして処理します。C++26時点ではそのようなエイリアスは次の3つです
+
+- 型エイリアス
+- 名前空間エイリアス
+- エイリアステンプレートの特殊化
+
+他にエイリアスとして呼ばれることがあるもの（参照やポインタ、構造化束縛など）はこの関数の対象のエイリアスではありません。
+
 ## クエリ
-
-
 
 ### 映象の変換
 
@@ -2102,7 +2139,7 @@ static_assert(object_of(^^x) == object_of(^^y));  // 同じオブジェクトを
 
 void example() {
   constexpr int n = 0;
-  constexpr auto r = object_of(^^x);  // ng、ローカル変数
+  constexpr auto r = object_of(^^n);  // ng、ローカル変数
 }
 ```
 
@@ -2236,103 +2273,758 @@ namespace std::meta {
 
 `meta::is_explicit()`と`meta::is_noexcept()`の場合、それぞれの条件を満たしていても、それが関数テンプレートであるならば`false`を返します。これは、`noexcept(bool)`や`explicit(bool)`などのように、テンプレートが特殊化された時でないと取得できないプロパティである可能性があるためです。
 
+```cpp
+void f() = delete;
+
+struct S {
+  auto operator<=>(const S&) const = default;
+
+  bool operator==(const S&) const { return true; }
+
+  explicit operator int() const { return 0; }
+};
+
+static_assert(is_deleted(^^f));
+static_assert(is_defaulted(^^S::operator<=>));
+static_assert(is_user_provided(^^S::operator==));
+static_assert(is_user_declared(^^S::operator==));
+static_assert(is_explicit(^^S::operator int));
+static_assert(is_noexcept(^^S::operator<=>));
+```
+
+`meta::is_user_provided()`と`meta::is_user_declared()`の違いは主に特殊メンバ関数の扱いにあります。基本的にコードに何かしらの形で書かれる関数はすべてuser declaredであり、定義まで書かれていればuser providedですが、暗黙的に提供される特殊メンバ関数のようにコードに表れないが定義されているものはuser declaredでもuser providedでもありません。
+
+```cpp
+void f() = delete;
+void g();
+
+struct S {
+  auto operator<=>(const S&) const = default;
+};
+
+// 削除された関数はuser_providedではない
+static_assert(is_user_provided(^^f) == false);
+static_assert(is_user_declared(^^f));
+
+// 通常の関数はuser_providedでありuser_declared
+static_assert(is_user_provided(^^g));
+static_assert(is_user_declared(^^g));
+
+// default実装の関数はuser_providedではない
+static_assert(is_user_provided(^^S::operator<=>) == false);
+static_assert(is_user_declared(^^S::operator<=>));
+
+// Sのデストラクタは暗黙的に定義されている
+static_assert(is_user_provided(^^S::~S) == false);
+static_assert(is_user_declared(^^S::~S) == false);
+```
+
 ### 映象種別の判定
+
+これらの関数は、映象が表現しているものについて特定の判定を行います。
 
 ```cpp{style=cppstddecl}
 namespace std::meta {
+  consteval bool is_bit_field(info r);
+  consteval bool is_enumerator(info r);
+  consteval bool is_annotation(info r);
 }
 ```
 
+これらの関数は次の場合に`true`を返し、そうでない場合は`false`を返します
+
+- `meta::is_bit_field(r)`: 次のいずれかの場合
+    - `r`がビットフィールドを表現している
+    - `r`がビットフィールド幅指定のあるデータメンバ記述を表現している
+- `meta::is_enumerator(r)`: `r`が列挙子を表現している
+- `meta::is_annotation(r)`: `r`がアノテーションを表現している
+
+```cpp
+struct [[=0]] S {
+  int bit:2;
+};
+
+enum class E {
+  A = 0,
+};
+
+static_assert(is_bit_field(^^S::bit));
+static_assert(is_enumerator(^^E::A));
+static_assert(is_annotation(annotations_of(^^S)[0]));
+```
+
+データメンバ記述については後の`meta::define_aggregate()`の章で説明します。
 
 ### CV/参照修飾
 
+これらの関数は、型がCV修飾や参照修飾などの有無を判定します。
+
 ```cpp{style=cppstddecl}
 namespace std::meta {
+  consteval bool is_const(info r);
+  consteval bool is_volatile(info r);
+  consteval bool is_mutable_member(info r);
+  consteval bool is_lvalue_reference_qualified(info r);
+  consteval bool is_rvalue_reference_qualified(info r);
 }
+```
+
+`T`を`meta::type_of(r)`がエラーにならない場合は`meta::type_of(r)`、それ以外の場合は`dealias(r)`として、これらの関数は次の場合に`true`を返し、そうでない場合は`false`を返します
+
+- `meta::is_const(r)`: 次のいずれかの場合
+    - `T`が`const`型を表現している
+    - `T`が`const`修飾された関数型を表現している
+- `meta::is_volatile(r)`: 次のいずれかの場合
+    - `T`が`volatile`型を表現している
+    - `T`が`volatile`修飾された関数型を表現している
+- `meta::is_mutable_member(r)`: `r`が`mutable`指定された非静的メンバ変数を表現している
+- `meta::is_lvalue_reference_qualified(r)`: `T`が左辺値参照修飾された関数型を表現している
+- `meta::is_rvalue_reference_qualified(r)`: `T`が右辺値参照修飾された関数型を表現している
+
+```cpp
+struct S {
+  mutable int m;
+
+  void f() const volatile;
+  void g() &;
+  void h() &&;
+};
+
+static_assert(is_const(^^S::f));
+static_assert(is_volatile(^^S::f));
+static_assert(is_mutable_member(^^S::m));
+static_assert(is_lvalue_reference_qualified(^^S::g));
+static_assert(is_rvalue_reference_qualified(^^S::h));
+```
+
+参照修飾の注意点は、参照型は参照型であって参照修飾された型ではない点です。
+
+```cpp
+static_assert(is_lvalue_reference_qualified(^^int&) == false);
+static_assert(is_lvalue_reference_qualified(^^void(int) &));
 ```
 
 ### ストレージ情報
 
+これらの関数は、変数のストレージ（記憶域期間）に関する判定を行います。
+
 ```cpp{style=cppstddecl}
 namespace std::meta {
+  consteval bool has_static_storage_duration(info r);
+  consteval bool has_thread_storage_duration(info r);
+  consteval bool has_automatic_storage_duration(info r);
 }
 ```
 
+これらの関数は次の場合に`true`を返し、そうでない場合は`false`を返します
+
+- `meta::has_static_storage_duration(r)`: `r`が静的ストレージに配置された変数・オブジェクトを表現している
+- `meta::has_thread_storage_duration(r)`: `r`がスレッドローカルストレージに配置された変数・オブジェクトを表現している
+- `meta::has_automatic_storage_duration(r)`: `r`がローカル変数・オブジェクトを表現している
+
+```cpp
+int global;
+thread_local int thread;
+
+void example() {
+  int local;
+  static int local_static;
+
+  static_assert(has_static_storage_duration(^^global));
+  static_assert(has_thread_storage_duration(^^thread));
+  static_assert(has_automatic_storage_duration(^^local));
+
+  static_assert(has_static_storage_duration(^^local_static));
+  static_assert(has_automatic_storage_duration(^^local_static) == false);
+}
+```
+
+C++26時点では、動的ストレージ（ヒープ）に配置された変数やオブジェクトを表現する映象を取得する手段が無いため、`meta::has_dynamic_storage_duration()`のような関数は用意されていません。
+
 ### リンケージ
+
+これらの関数は、リンケージを持つもののリンケージの判定を行います。
 
 ```cpp{style=cppstddecl}
 namespace std::meta {
+  consteval bool has_internal_linkage(info r);
+  consteval bool has_module_linkage(info r);
+  consteval bool has_external_linkage(info r);
+  consteval bool has_c_language_linkage(info r);
+  consteval bool has_linkage(info r);
 }
+```
+
+リンケージを持つものとは、変数・関数・型・テンプレート・名前空間のいずれかです。
+
+これらの関数は次の場合に`true`を返し、そうでない場合は`false`を返します
+
+- `meta::has_internal_linkage(r)`: `r`が内部リンケージを持つものを表現している
+- `meta::has_module_linkage(r)`: `r`がモジュールリンケージを持つものを表現している
+- `meta::has_external_linkage(r)`: `r`が外部リンケージを持つものを表現している
+- `meta::has_c_language_linkage(r)`: `r`がC言語リンケージを持つものを表現している
+- `meta::has_linkage(r)`: `r`が何かしらのリンケージを持つものを表現している
+
+```cpp
+static void f();
+extern void g();
+extern "C" void h();
+
+void example() {
+  int local;
+
+  static_assert(has_internal_linkage(^^f));
+  static_assert(has_external_linkage(^^g));
+  static_assert(has_c_language_linkage(^^h));
+  static_assert(has_linkage(^^local) == false);
+}
+```
+
+モジュールリンケージはモジュール内部で`export`されていないものがデフォルトで持つリンケージです。
+
+```cpp
+module;
+#include <meta>
+export module M;
+
+using namespace std::meta;
+
+export void f();
+void g();
+
+static_assert(has_external_linkage(^^f));
+static_assert(has_module_linkage(^^g));
 ```
 
 ### 型の完全性
 
+これらの関数は、型の完全性に関する判定を行います。
+
 ```cpp{style=cppstddecl}
 namespace std::meta {
+  consteval bool is_complete_type(info r);
+  consteval bool is_enumerable_type(info r);
 }
 ```
 
+> `meta::is_complete_type(r)`
+
+この関数は次の両方を満たす場合に`true`を返し、そうではない場合に`false`を返します
+
+- `meta::is_type(r)`が`true`
+- `meta::is_complete_type(r)`の呼び出しにおける評価コンテキスト内のどこかで`meta::dealias(r)`が表現する型が不完全型ではなくなる
+
+```cpp
+struct S;
+struct U{};
+
+static_assert(is_complete_type(^^S) == false);
+static_assert(is_complete_type(^^U));
+```
+
+2つめの条件が少し複雑な言い回しになっているのは、同じ定数式内で後述の`meta::define_aggregate()`と一緒に呼び出された場合についてを考慮したものです。すなわち、この関数は呼び出し地点のソースコード上の位置に基づいて型の完全性を判定するのではなく、コンパイル時の定数式内で呼び出されたタイミングに応じた判定を行います。
+
+> `meta::is_enumerable_type(r)`
+
+この関数は、`meta::dealias(r)`が評価コンテキスト内のどこかで列挙可能な型を表現している場合に`true`を返し、そうではない場合に`false`を返します。
+
+型`T`が評価コンテキスト内のある点`P`から列挙可能であるのは次のどちらかの場合です
+
+- `T`が`P`において完全型である
+- `T`が宣言`D`によって定義される列挙型であり、`D`が`P`から到達可能であるが`P`が`D`の列挙指定子内には表れない
+
+関数名からすると列挙型の判定を行うようにも見えますが、ここでの列挙可能（enumerable）とはその型の構成要素（メンバや列挙子）をメタ関数経由で列挙できる状態の事を言います。
+
+クラス型と列挙型いずれにおいても完全型（定義が完了していれば）列挙可能です。2つ目の条件は、列挙型の定義内で列挙子の初期化子として使用された場合を弾くための条件で、列挙型の定義内ではその列挙型は列挙可能ではありません。
+
+```cpp
+class S;
+enum class E;
+
+// まだどちらも不完全型
+static_assert(is_enumerable_type(^^S) == false);
+static_assert(is_enumerable_type(^^E) == false);
+
+class S {
+  void mfn() {
+    // メンバ関数内では完全型
+    static_assert(is_enumerable_type(^^S));
+  }
+
+  // クラス定義内ではまだ不完全型
+  static_assert(!is_enumerable_type(^^S));
+};
+
+// Sは完全型（列挙可能）
+static_assert(is_enumerable_type(^^S));
+
+enum class E {
+  // ここではEは列挙可能ではない
+  A = is_enumerable_type(^^E) ? 1 : 2
+};
+
+// Eは列挙可能
+static_assert(is_enumerable_type(^^E));
+static_assert(static_cast<int>(E::A) == 2);
+```
+
+この列挙可能性は、後述する`meta::members_of()`などの構成要素の列挙を行う関数において重要になります。
+
 ### エンティティ種別
+
+これらの関数は、映象が表現するエンティティの判定を行うものです。
 
 ```cpp{style=cppstddecl}
 namespace std::meta {
+  consteval bool is_variable(info r);
+  consteval bool is_type(info r);
+  consteval bool is_namespace(info r);
+  consteval bool is_type_alias(info r);
+  consteval bool is_namespace_alias(info r);
 }
+```
+
+これらの関数は次の場合に`true`を返し、そうでない場合は`false`を返します
+
+- `meta::is_variable(r)`: `r`が変数を表現している
+- `meta::is_type(r)`: `r`が型を表現している
+- `meta::is_namespace(r)`: `r`が名前空間を表現している
+- `meta::is_type_alias(r)`: `r`が型エイリアスを表現している
+- `meta::is_namespace_alias(r)`: `r`が名前空間エイリアスを表現している
+
+```cpp
+int g;
+using I = int;
+
+static_assert(is_variable(^^g));
+static_assert(is_type(^^int));
+static_assert(is_namespace(^^::));
+static_assert(is_type_alias(^^I));
+static_assert(is_namespace_alias(^^std::views));
+```
+
+`meta::is_type()`と`meta::is_namespace()`はそれぞれ型・名前空間のエイリアスに対してエイリアスを解除して判定を行います。
+
+```cpp
+using I = int;
+namespace NS = std;
+
+static_assert(is_type(^^I));
+static_assert(is_namespace(^^NS));
+```
+
+`meta::is_type_alias()`ではエイリアステンプレートの特殊化もエイリアスとして扱われますが、特殊化前のエイリアステンプレートはテンプレートではあるもののエイリアスではありません。
+
+```cpp
+template<typename T>
+using vec = std::vector<T>;
+
+static_assert(is_type_alias(^^vec) == false);
+static_assert(is_type_alias(^^vec<int>));
 ```
 
 ### 関数種別
 
+これらの関数は、何らかの関数表現する映象について、より詳細な関数種別の判定を行うものです。
+
 ```cpp{style=cppstddecl}
 namespace std::meta {
+  consteval bool is_function(info r);
+  consteval bool is_conversion_function(info r);
+  consteval bool is_operator_function(info r);
+  consteval bool is_literal_operator(info r);
+  consteval bool is_special_member_function(info r);
+  consteval bool is_constructor(info r);
+  consteval bool is_default_constructor(info r);
+  consteval bool is_copy_constructor(info r);
+  consteval bool is_move_constructor(info r);
+  consteval bool is_assignment(info r);
+  consteval bool is_copy_assignment(info r);
+  consteval bool is_move_assignment(info r);
+  consteval bool is_destructor(info r);
+}
+```
+
+これらの関数は次の場合に`true`を返し、そうでない場合は`false`を返します
+
+- `meta::is_function(r)`: `r`が関数を表現している
+- `meta::is_conversion_function(r)`: `r`が変換関数を表現している
+- `meta::is_operator_function(r)`: `r`が演算子関数を表現している
+- `meta::is_literal_operator(r)`: `r`がリテラル演算子関数を表現している
+- `meta::is_special_member_function(r)`: `r`が特殊メンバ関数を表現している
+- `meta::is_constructor(r)`: `r`がコンストラクタを表現している
+- `meta::is_default_constructor(r)`: `r`がデフォルトコンストラクタを表現している
+- `meta::is_copy_constructor(r)`: `r`がコピーコンストラクタを表現している
+- `meta::is_move_constructor(r)`: `r`がムーブコンストラクタを表現している
+- `meta::is_assignment(r)`: `r`が代入演算子を表現している
+- `meta::is_copy_assignment(r)`: `r`がコピー代入演算子を表現している
+- `meta::is_move_assignment(r)`: `r`がムーブ代入演算子を表現している
+- `meta::is_destructor(r)`: `r`がデストラクタを表現している
+
+```cpp
+void f();
+
+struct S {
+  operator int();
+
+  bool operator==(const S&) const = default;
+};
+
+S operator""_S(unsigned long long);
+
+static_assert(is_function(^^f));
+static_assert(is_conversion_function(^^S::operator int));
+static_assert(is_operator_function(^^S::operator==));
+static_assert(is_literal_operator(^^operator""_S));
+static_assert(is_special_member_function(^^S::~S));
+static_assert(is_destructor(^^S::~S));
+```
+
+デストラクタ以外の特殊メンバ関数はオーバーロードされているため掬映式によって取得することができません。コンストラクタや代入演算子の判定を行う残りの関数は、後述のメンバ列挙関数の使用時にそれらを判定するために使用できます。
+
+```cpp
+struct S {};
+
+consteval void example() {
+  for (info r_mem : members_of(^^S, access_context::current())) {
+    if (is_constructor(r_mem)) {
+      // コンストラクタを選別する
+      ...
+    }
+  }
 }
 ```
 
 ### 関数引数
 
+これらの関数は、関数の引数の種類を判定するものです。
+
 ```cpp{style=cppstddecl}
 namespace std::meta {
+  consteval bool is_function_parameter(info r);
+  consteval bool is_explicit_object_parameter(info r);
+  consteval bool has_default_argument(info r);
+  consteval bool is_vararg_function(info r);
 }
 ```
 
-### 
+これらの関数は次の場合に`true`を返し、そうでない場合は`false`を返します
 
-```cpp{style=cppstddecl}
-namespace std::meta {
-}
+- `meta::is_function_parameter(r)`: `r`が関数引数を表現している場合
+- `meta::is_explicit_object_parameter(r)`: `r`が明示的オブジェクト引数である関数引数を表現している場合
+- `meta::has_default_argument(r)`: `r`が関数`F`の引数`P`を表現している場合で、評価コンテキスト内から到達可能な`F`の宣言が`P`に対するデフォルト引数を提供している
+- `meta::is_vararg_function(r)`: `r`がCの可変長引数である関数または関数型を表現している
+
+```cpp
+void f(int n = 0);
+
+struct S {
+  void f(this S self);
+};
+
+void g(...);
+
+static_assert(is_function_parameter(parameters_of(^^f)[0]));
+static_assert(is_explicit_object_parameter(parameters_of(^^S::f)[0]));
+static_assert(has_default_argument(parameters_of(^^f)[0]));
+static_assert(is_vararg_function(^^g));
+```
+
+`meta::is_vararg_function()`は可変長テンプレートな関数に対しては`false`を返します。
+
+```cpp
+void f(auto...);
+
+static_assert(is_vararg_function(^^f) == false);
+static_assert(is_vararg_function(^^f<int, int>) == false);
 ```
 
 ### テンプレート
 
+これらの関数は、テンプレートとその種別の判定を行います。
+
 ```cpp{style=cppstddecl}
 namespace std::meta {
+  consteval bool is_template(info r);
+  consteval bool is_function_template(info r);
+  consteval bool is_variable_template(info r);
+  consteval bool is_class_template(info r);
+  consteval bool is_alias_template(info r);
+  consteval bool is_conversion_function_template(info r);
+  consteval bool is_operator_function_template(info r);
+  consteval bool is_literal_operator_template(info r);
+  consteval bool is_constructor_template(info r);
+  consteval bool is_concept(info r);
 }
 ```
+
+これらの関数は次の場合に`true`を返し、そうでない場合は`false`を返します
+
+- `meta::is_template(r)`: `r`がテンプレートを表現している場合
+- `meta::is_function_template(r)`: `r`が関数テンプレートを表現している場合
+- `meta::is_variable_template(r)`: `r`が変数テンプレートを表現している場合
+- `meta::is_class_template(r)`: `r`がクラステンプレートを表現している場合
+- `meta::is_alias_template(r)`: `r`がエイリアステンプレートを表現している場合
+- `meta::is_conversion_function_template(r)`: `r`が変換関数テンプレートを表現している場合
+- `meta::is_operator_function_template(r)`: `r`が演算子関数テンプレートを表現している場合
+- `meta::is_literal_operator_template(r)`: `r`がリテラル演算子テンプレートを表現している場合
+- `meta::is_constructor_template(r)`: `r`がコンストラクタテンプレートを表現している場合
+- `meta::is_concept(r)`: `r`がコンセプトを表現している場合
+
+`meta::is_template()`の判定するテンプレートとは、関数テンプレート・クラステンプレート・変数テンプレート・エイリアステンプレート・コンセプトのいずれかです。また、テンプレートの特殊化はテンプレートではありません。
+
+```cpp
+template<typename T>
+void f();
+
+template<typename T>
+struct S;
+
+template<typename T>
+using A = T;
+
+template<typename T>
+constexpr int V = 0;
+
+template<typename T>
+concept C = true;
+
+static_assert(is_template(^^f));
+static_assert(is_template(^^S));
+static_assert(is_template(^^A));
+static_assert(is_template(^^V));
+static_assert(is_template(^^C));
+
+static_assert(is_template(^^f<int>) == false);
+static_assert(is_template(^^A<int>) == false);
+
+static_assert(is_function_template(^^f));
+static_assert(is_variable_template(^^V));
+static_assert(is_class_template(^^S));
+static_assert(is_alias_template(^^A));
+static_assert(is_concept(^^C));
+
+struct U {
+  template<typename T>
+  void operator+(T) const;
+};
+
+template<char... S>
+U operator""_U();
+
+static_assert(is_operator_function_template(^^U::operator+));
+static_assert(is_literal_operator_template(^^operator""_U));
+```
+
+テンプレート型変換演算子とコンストラクタテンプレートは直接掬映する方法が無く、それらの映象はメンバの列挙を通してのみ取得することができます。
 
 ### 値とオブジェクト 
 
-```cpp{style=cppstddecl}
-namespace std::meta {
-}
-```
-
-### メンバ 
+これらの関数は、映象が表現する変数についての判定を行うものです。
 
 ```cpp{style=cppstddecl}
 namespace std::meta {
+  consteval bool is_value(info r);
+  consteval bool is_object(info r);
+  consteval bool is_structured_binding(info r);
 }
 ```
+
+これらの関数は次の場合に`true`を返し、そうでない場合は`false`を返します
+
+- `meta::is_value(r)`: `r`が値（定数値）を表現している場合
+- `meta::is_object(r)`: `r`がオブジェクトを表現している場合
+- `meta::is_structured_binding(r)`: `r`が構造化束縛を表現している場合
+
+```cpp
+auto f() -> std::tuple<int, double> {
+  return {0, 1.0};
+}
+
+constexpr int N = 0;
+const auto [a, b] = f();
+
+static_assert(is_value(^^N));
+static_assert(is_object(^^N));
+static_assert(is_structured_binding(^^a));
+```
+
+### メンバ
+
+これらの関数は、クラスのサブオブジェクトや名前空間のメンバについての判定を行うものです。
+
+```cpp{style=cppstddecl}
+namespace std::meta {
+  consteval bool is_class_member(info r);
+  consteval bool is_namespace_member(info r);
+  consteval bool is_nonstatic_data_member(info r);
+  consteval bool is_static_member(info r);
+  consteval bool is_base(info r);
+  consteval bool has_default_member_initializer(info r);
+}
+```
+
+これらの関数は次の場合に`true`を返し、そうでない場合は`false`を返します
+
+- `meta::is_class_member(r)`: `r`がクラスのメンバを表現している
+- `meta::is_namespace_member(r)`: `r`が名前空間のメンバを表現している
+- `meta::is_nonstatic_data_member(r)`: `r`がクラスの非静的メンバ変数を表現している
+- `meta::is_static_member(r)`: `r`がクラスの静的メンバを表現している
+- `meta::is_base(r)`: `r`が直接の基底クラス関係を表現している
+- `meta::has_default_member_initializer(r)`: `r`がデフォルトメンバ初期化子を持つクラスの非静的メンバ変数を表現している
+
+```cpp
+namespace NS {
+  struct S {
+    int m;
+    int n = 0;
+
+    static constexpr int N = 0;
+  };
+}
+
+static_assert(is_class_member(^^NS::S::m));
+static_assert(is_namespace_member(^^NS::S));
+static_assert(is_nonstatic_data_member(^^NS::S::m));
+static_assert(is_static_member(^^NS::S::N));
+static_assert(has_default_member_initializer(^^NS::S::n));
+```
+
+なお、名前空間の`static`なものに対しては`meta::is_static_member()`は`false`を返します。
+
+```cpp
+namespace NS {
+  static int N = 0;
+}
+
+static_assert(is_static_member(^^NS::N) == false);
+```
+
+`meta::is_base(r)`が`true`となるような映象は、後述の`meta::bases_of()`で取得できるものです。
 
 ### 親のスコープ 
 
+これらの関数は、あるスコープの親のスコープに関するクエリを行うものです。
+
 ```cpp{style=cppstddecl}
 namespace std::meta {
+  consteval bool has_parent(info r);
+  consteval info parent_of(info r);
 }
 ```
 
-### エイリアス解除
+> `meta::has_parent(r)`
 
-```cpp{style=cppstddecl}
-namespace std::meta {
+この関数は`r`が表現するものに応じて次のように結果を返します
+
+- `r`がグローバル名前空間を表現している場合: `false`
+- `r`がC言語リンケージを持つものを表現している場合: `false`
+- `r`がC++言語リンケージ以外の言語リンケージ（C言語リンケージでもなく）を表現している場合: 実装定義の値
+- `r`がクラス型でも列挙型でもない型を表現している場合: `false`
+- `r`が何らかのエンティティを表現している場合: `true`
+- `r`が直接の基底クラス関係を表現している場合: `true`
+- それ以外の場合: `false`
+
+`meta::has_parent(r)`は`r`が表現するものが何かしらの親となるものを持つかどうかを判定します。
+
+```cpp
+extern "C" void f();
+void g();
+
+struct S {
+  int m;
+};
+
+int N;
+
+static_assert(has_parent(^^::) == false);
+static_assert(has_parent(^^f) == false);
+static_assert(has_parent(^^int) == false);
+
+static_assert(has_parent(^^g));
+static_assert(has_parent(^^S));
+static_assert(has_parent(^^S::m));
+static_assert(has_parent(^^N));
+
+void example() {
+  int n;
+
+  static_assert(has_parent(^^n));
 }
+```
+
+グローバル名前空間そのものや組み込み型は親のスコープを持ちませんが、グローバル名前空間で宣言されているものやそのメンバはその宣言されているスコープが親のスコープになります。
+
+C言語には名前空間が無いため、グローバル名前空間で宣言されていてもC言語リンケージを持つ関数はグローバル名前空間を親のスコープとはしません。
+
+C/C++言語リンケージ以外の言語リンケージをサポートする処理系が存在するのかは分からないですが、存在する場合にそのような関数の映象に対してこの関数が何を返すかは実装定義とされます。
+
+> `meta::parent_of(r)`
+
+この関数は`r`が表現するものに応じて次のように結果を返します
+
+- `r`が無名共用体の直接の非静的メンバ変数、もしくは無名共用体内で直接宣言された無名ビットフィールドを表現している場合: その最も内側の無名共用体の映象
+- `r`が列挙子を表現している場合: 対応する列挙型の映象
+- `r`が直接の基底クラス関係を表現している場合: その関係における派生クラスの映象
+
+これら以外の場合、`E`を`r`が表現する宣言の配置されているスコープそのもの、もしくはそのスコープを包含するようなスコープのうち最も内側にあるスコープ、に対応するクラス・関数・名前空間のいずれかとして
+
+- `E`が`consteval`ブロックのクロージャ型の関数呼び出し演算子である場合: `parent_of(​parent_of(^^E))`
+- それ以外の場合: `^^E`
+
+この関数は、`meta::has_parent(r)`が`false`の場合にエラーになります。
+
+`meta::parent_of(r)`は`r`が表現するものの親のスコープに当たるものの映象を返します。条件分岐が複雑ですが、通常ほとんどのものは上記条件の一番最後に該当すると思われます。
+
+```cpp
+void f();
+
+namespace NS {
+  int N;
+}
+
+struct S {
+  int m;
+
+  union {
+    int a;
+  };
+
+  enum E {
+    A = 0,
+  };
+};
+
+static_assert(parent_of(^^f) == ^^::);
+static_assert(parent_of(^^NS::N) == ^^NS);
+static_assert(parent_of(^^S::m) == ^^S);
+
+static_assert(parent_of(^^S::A) == ^^S::E);
+static_assert(parent_of(^^S::a) != ^^S);
+
+void example() {
+  int n;
+  static_assert(parent_of(^^n) == ^^example);
+
+  {
+    int m;
+    static_assert(parent_of(^^m) == ^^example);
+  }
+}
+```
+
+他の条件は親のスコープに関するエッジケースをカバーするものです。
+
+`consteval`ブロックの詳細は後述しますが、これは暗黙のラムダ式を導入するものであるため、この内部のものの親のスコープはそのような暗黙のラムダ式のスコープの外のスコープになります。
+
+```cpp
+struct S {
+  consteval {
+    int n = 0;
+
+    static_assert(parent_of(^^n) == ^^S);
+  }
+};
 ```
 
 ### テンプレート引数
@@ -2341,6 +3033,8 @@ namespace std::meta {
 namespace std::meta {
 }
 ```
+
+- `meta::`
 
 ## アクセスコンテキストとアクセシビリティ
 
@@ -3031,6 +3725,18 @@ injected declarationの生成は副作用（translation environment
 `consteval`ブロックではないコア定数式から注入宣言（injected declaration）が生成されることを禁止する。
 
 https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p2996r13.html#reachability-and-injected-declarations
+
+```cpp
+struct S; // この時点では不完全型
+
+consteval {
+    // S の定義を生成（評価コンテキスト内に合成ポイントが追加される）
+    define_aggregate(^^S, { data_member_spec(^^int, {.name="x"}) });
+
+    // この呼び出し時点では、評価コンテキスト内に S が完全型となった合成ポイントが存在するため true
+    static_assert(std::meta::is_complete_type(^^S));
+}
+```
 
 \clearpage
 
