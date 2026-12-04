@@ -2075,7 +2075,9 @@ static_assert(dealias(^^Y) == ^^int);
 
 リフレクション機能においては型のそのエイリアスは区別されていますが、型を取り扱うメタ関数では利便性のために内部的に`meta::dealias()`をしたうえで処理するものがあります（しないものもあります）。
 
-## クエリ
+## 映象に対するクエリ
+
+`meta::info`型は不透明型であり、その外側からでは映象の中身がどうなっているのか、何を表現しているのかを知ることはできません。そのため、映象の状態について詳細なクエリを行う関数が多数整備されています。
 
 ### 映象の変換
 
@@ -3059,16 +3061,495 @@ struct S {
 };
 ```
 
-### テンプレート引数
+### テンプレートの特殊化
+
+これらの関数は、テンプレートの特殊化についのクエリを行うものです。
+
+```cpp{style=cppstddecl}
+namespace std::meta {
+  consteval bool has_template_arguments(info r);
+
+  consteval info template_of(info r);
+  consteval vector<info> template_arguments_of(info r);
+}
+```
+
+> `meta::has_template_argument(r)`
+
+この関数は、`r`が関数テンプレート・変数テンプレート・クラステンプレート・エイリアステンプレートの特殊化を表現している場合に`true`を返し、それ以外の場合に`false`を返します。
+
+```cpp
+template<typename T>
+void f();
+
+template<typename T>
+struct S;
+
+template<typename T>
+using A = T;
+
+template<typename T>
+constexpr int V = 0;
+
+
+static_assert(has_template_arguments(^^f<int>));
+static_assert(has_template_arguments(^^S<int>));
+static_assert(has_template_arguments(^^A<int>));
+static_assert(has_template_arguments(^^V<int>));
+```
+
+コンセプトの特殊化はprvalueの`bool`定数値となるため、コンセプトの特殊化そのものを表現する映象を取得することはできません。
+
+この関数は対象のものがテンプレート実引数を持っているかを判定します。仮引数を持っているか（特殊化前のテンプレートであるか）は`meta::is_template()`で判定できます。
+
+> `meta::template_of(r)`
+> `meta::template_arguments_of(r)`
+
+`meta::template_of(r)`は、`r`が表現するテンプレート特殊化に対応するテンプレート（特殊化前）の映象を返します。
+
+`meta::template_arguments_of(r)`は、`r`が表現するテンプレート特殊化に指定されている、テンプレート実引数の映象の列を返します。
+
+あるテンプレート実引数`A`について、対応する戻り値の要素であるテンプレート実引数の映象は次のように決定されます
+
+- `A`が型または型エイリアスである場合: `meta::dealias(^^A)`
+- `A`がクラステンプレート・変数テンプレート・エイリアステンプレート・コンセプトテンプレートのいずれかである場合: `A`
+- それ以外の場合: `A`は定数テンプレート実引数であり、対応するテンプレート仮引数を`P`とすると次のいずれか
+    - `P`が参照型である場合: `A`が参照するオブジェクトまたは関数を表現する映象
+    - `P`がクラス型である場合: 対応するテンプレート引数オブジェクトを表現する映象
+    - それ以外の場合: `A`の値を表現する映象
+
+戻り値の`std::vector<meta::info>`の順序は元のテンプレートにおけるテンプレート引数リストの宣言順になります。
+
+どちらの関数も、`meta::has_template_arguments(r)`が`false`の場合にエラーになります。
+
+```cpp
+std::vector<int> v = {1, 2, 3};
+
+static_assert(template_of(type_of(^^v)) == ^^std::vector);
+static_assert(template_arguments_of(type_of(^^v))[0] == ^^int);
+```
+
+NTTPの場合
+
+```cpp
+struct S {
+  int m;
+};
+
+template<int& r, S s, int N>
+struct C {};
+
+int N = 10;
+
+consteval void example() {
+  auto vec = template_arguments_of(^^C<N, S{42}, 1>);
+
+  contract_assert(is_object(vec[0])); // ✔
+  contract_assert(is_object(vec[1])); // ✔
+  contract_assert(is_value(vec[2]));  // ✔
+
+  contract_assert(vec[0] == object_of(^^N));  // ✔
+  contract_assert(constant_of(vec[1]) == reflect_constant(S{42}));  // ✔
+  contract_assert(constant_of(vec[2]) == reflect_constant(1));      // ✔
+}
+
+int main() {
+  example();
+}
+```
+
+### 関数の引数と戻り値型
+
+これらの関数は、関数の引数と戻り値型についてのクエリを行うものです。
+
+```cpp{style=cppstddecl}
+namespace std::meta {
+  consteval vector<info> parameters_of(info r);
+  consteval info variable_of(info r);
+  consteval info return_type_of(info r);
+}
+```
+
+> `meta::parameters_of(r)`
+
+この関数は`r`に応じて次のいずれかの映象を返します
+
+- `r`が関数`F`を表現している場合: `F`の宣言において現れる順序で、`F`の各仮引数の映象の列
+- `r`が関数型`T`を表現している場合: `T`の仮引数リストの各型の映象の列
+    - 順序はリストの宣言順
+
+この関数は、`r`が関数の映象でも関数型の映象でもない場合にエラーになります。
+
+```cpp
+void f(int, double, char);
+
+consteval void example() {
+  {
+    auto vec = parameters_of(^^f);
+
+    contract_assert(vec.size() == 3); // ✔
+
+    contract_assert(type_of(vec[0]) == ^^int);    // ✔
+    contract_assert(type_of(vec[1]) == ^^double); // ✔
+    contract_assert(type_of(vec[2]) == ^^char);   // ✔
+  }
+  {
+    auto vec = parameters_of(^^void(int&, void*));
+    
+    contract_assert(vec.size() == 2); // ✔
+    
+    contract_assert(type_of(vec[0]) == ^^int&);   // ✔
+    contract_assert(type_of(vec[1]) == ^^void*);  // ✔
+  }
+}
+
+int main() {
+  example();
+}
+```
+
+> `meta::variable_of(r)`
+
+この関数は、関数引数を表現する映象`r`に対して、その引数に対応する変数の映象を返します。
+
+この関数は、次の条件のいずれかを満たさない場合にエラーになります。
+
+- `r`が関数`F`の仮引数を表現している
+- 評価コンテキストが`F`の定義内部である
+
+```cpp
+void f(int n, double d) {
+  constexpr info r = parameters_of(^^f)[0];
+
+  // 関数引数の映象は変数の映象ではない
+  contract_assert(is_variable(r) == false);     // ✔
+
+  contract_assert(is_variable(variable_of(r))); // ✔
+
+  constexpr auto r2 = variable_of(parameters_of(^^f)[1]); // ok、名前が無くても良い
+}
+```
+
+関数の外部からその関数の引数の映象を取得できても、その変数の映象を取得することはできません。
+
+```cpp
+void f(int n);
+
+int main() {
+  constexpr auto r = variable_of(parameters_of(^^f)[0]); // ng
+}
+```
+
+> `meta::return_type_of(r)`
+
+この関数は、`r`が表現する関数または関数型の戻り値型の映象を返します。
+
+この関数は、次のいずれでもない場合にエラーになります
+
+- `r`が関数を表現していて、`r`が推論されていないプレースホルダ型を含まない型を持つ
+- `r`が関数型を表現している
+
+```cpp
+int f1();
+void f2();
+
+static_assert(return_type_of(^^f1) == ^^int);
+static_assert(return_type_of(^^f2) == ^^void);
+```
+
+`auto`戻り値型で戻り値型推論が完了していない場合はエラーになります。
+
+```cpp
+auto f();
+auto g() { return 1; }
+
+return_type_of(^^f); // ng
+static_assert(return_type_of(^^g) == ^^int);  // ok
+```
+
+## スコープの識別
+
+これらの関数は、呼び出された場所のスコープに関する映象を取得するものです。
+
+```cpp{style=cppstddecl}
+namespace std::meta {
+  consteval info current_function();
+  consteval info current_class();
+  consteval info current_namespace();
+}
+```
+
+なお、この3つの関数はすべてアドレス取得可能な関数ではありません。
+
+それぞれの関数の字句的な呼び出し地点の直近のスコープに対応する関数・クラス・名前空間の映象を`S`とすると、それぞれの関数は次のものを返します
+
+- `meta::current_function()`: `S`
+- `meta::current_class()`: 次のいずれか
+    - `S`がクラスを表現している場合: `S`
+    - `S`がメンバ関数を表現している場合: `meta::parent_of(S)`
+- `meta::current_namespace()`: 次のいずれか
+    - `S`が名前空間を表現している場合: `S`
+    - それ以外の場合: `S`が表現するものを包含する最も内側の名前空間の映象
+
+上2つの関数は次の場合にエラーになります
+
+- `meta::current_function()`: `S`が関数を表現していない場合
+- `meta::current_class()`: `S`がクラスまたはメンバ関数のどちらを表現するものでもない場合
+
+なお、これらの関数の呼び出しはテンプレート内部において値依存（value-dependent）の式であり、呼び出しが評価されるのは対応するテンプレートのインスタンス化時です。
+
+```cpp
+void f() {
+  static_assert(current_function() == ^^f);
+  static_assert(current_namespace() == ^^::);
+
+  {
+    static_assert(current_function() == ^^f);
+  }
+}
+
+static_assert(current_namespace() == ^^::);
+
+namespace NS {
+
+  static_assert(current_namespace() == ^^NS);
+}
+
+struct S {
+  consteval {
+    static_assert(current_class() == ^^S);
+    static_assert(current_namespace() == ^^::);
+  };
+
+  void mf() {
+    static_assert(current_class() == ^^S);
+    static_assert(current_function() == ^^mf);
+    static_assert(current_namespace() == ^^::);
+  }
+};
+```
+
+エラーになる例
+
+```cpp
+void f() {
+  constexpr auto r = current_class(); // ng、クラス内部ではない
+}
+
+struct S {
+  consteval {
+    constexpr auto r = current_function(); // ng、関数内部ではない
+  };
+};
+
+constexpr auto r1 = current_function();  // ng、関数内部ではない
+constexpr auto r2 = current_class();     // ng、クラス内部ではない
+```
+
+`meta::current_namespace()`はどこで呼ばれてもエラーにならず、一番外側でもグローバル名前空間の映象を返します。
+
+いずれの関数も概ね直観通りの場所を現在のスコープとして返しますが、一部の場合にソースコード上の地点からスコープをたぐった別のスコープを用いて（上記の`S`として）判定されます
+
+- デフォルトメンバ初期化子: オブジェクトの構築が行われた場所をそのスコープとする
+    - コンストラクタがある場合: 呼び出されたコンストラクタのスコープ
+      - 継承コンストラクタが使用される場合: そのメンバの直近のクラススコープ
+    - 集成体初期化の場合: それが行われたスコープ
+- 関数のデフォルト引数: 関数の呼び出し地点
+- 通常の関数の`requires`節: その関数が宣言されているスコープ（クラスか名前空間）
+- ラムダ式の後置戻り値型、`requires`節: そのラムダ式の導入`[]`の現れた地点のスコープ
+
+デフォルトメンバ初期化子の例
+
+```cpp
+struct A {
+  info func = current_function();
+  info ns = current_namespace();
+};
+
+struct S {
+  info func = current_function();
+
+  consteval S() {}
+};
+
+namespace NS {
+  void f() {
+    constexpr A a{};
+    static_assert(a.func == ^^f);
+    static_assert(a.ns == ^^NS);
+
+    constexpr S s{};
+    static_assert(s.func != ^^f); // Sのコンストラクタ
+  }
+}
+
+int main () {
+  constexpr A a{};
+  static_assert(a.func == ^^main);
+  static_assert(a.ns == ^^::);
+
+  constexpr S s{};
+  static_assert(s.func != ^^main); // Sのコンストラクタ
+}
+```
+
+継承コンストラクタの例
+
+```cpp
+namespace NS {
+  struct B {
+    info cls = current_class();
+    info ns = current_namespace();
+  
+    consteval B() {}
+  };
+}
+
+struct D : NS::B {
+  info cls_d = current_class();
+  info ns_d = current_namespace();
+
+  using B::B;
+};
+
+int main() {
+  constexpr D d{};
+
+  static_assert(d.cls == ^^NS::B);
+  static_assert(d.cls_d == ^^D);
+
+  static_assert(d.ns == ^^NS);
+  static_assert(d.ns_d == ^^::);
+}
+```
+
+デフォルト引数の例
+
+```cpp
+consteval void f(info ctx, info r = current_function()) {
+  contract_assert(ctx == r);
+}
+
+void example() {
+  f(^^example); // ok
+}
+
+int main() {
+  f(^^main); // ok
+}
+```
+
+`requires`節の例
+
+```cpp
+template<typename T>
+  requires (current_namespace() == ^^::)
+void f(T) {}
+
+namespace NS {
+  template<typename T>
+  void g(T) requires (current_namespace() == ^^NS) {}
+    
+  void example() {
+    f(0);  // ok
+    g(0);  // ok
+  }
+}
+
+int main() {
+  f(0);     // ok
+  NS::g(0); // ok
+}
+```
+
+ラムダ式の例
+
+```cpp
+void f() {
+  auto l = [] {
+    static_assert(current_function() != ^^f); // ラムダ式の関数呼び出し演算子のスコープ
+    static_assert(current_namespace() == ^^::);
+  };
+
+  [] -> decltype((current_function() == ^^f) ? void() : throw 0) {};  // ok、void戻り値型が推論される
+}
+```
+
+## 型情報のクエリ
+
+## メンバのクエリ
+
+### アクセスコンテキストとアクセシビリティ
 
 ```cpp{style=cppstddecl}
 namespace std::meta {
 }
 ```
 
-- `meta::`
+### メンバのクエリ
 
-## アクセスコンテキストとアクセシビリティ
+```cpp{style=cppstddecl}
+namespace std::meta {
+}
+```
+
+### レイアウト情報
+
+```cpp{style=cppstddecl}
+namespace std::meta {
+}
+```
+
+## アノテーション
+
+クラスや関数等に付与されたアノテーションを取得する関数についてはアノテーションの章で紹介しました。ここではメタ関数のしての振る舞いについてを説明します。
+
+```cpp{style=cppstddecl}
+namespace std::meta {
+  consteval vector<info> annotations_of(info item);
+  consteval vector<info> annotations_of_with_type(info item, info type);
+}
+```
+
+> `meta::annotations_of(item)`
+
+この関数は`item`が表現するものに付与されているアノテーションの映象をすべて取得し、`std::vector<std::meta::info>`で返します。
+
+すべて取得するとは、属性として一緒に指定されていても分けて指定されていてもすべて取得するということですが、次の場合はそれ以上に収集する場合があります
+
+- `item`が関数引数`P`を表現している場合: 対応する関数の全ての宣言における`P`に付与されているアノテーション
+- `item`が関数を表現している場合: 対応する関数の全ての宣言に付与されているアノテーション
+- `item`が直接の基底クラス関係`(D, B)`を表現している場合: 派生クラス`D`の定義においての`B`の基底クラス指定に付与されているアノテーション
+
+戻り値の`vector`の任意の要素`e1`と`e2`について、`e1`が表現するアノテーションが`e2`が表現するアノテーションよりも前に現れている場合に`e1`は`e2`よりも（`vector`の中で）前に配置されます。また、`e1`と`e2`が同じ翻訳単位`T`由来のアノテーションを表現している場合、`e1`と`e2`の間にある要素はすべて`T`由来のアノテーションを表現するものになります。これ以外の場合、戻り値の`vector`の順序は規定されません。
+
+この関数は、`item`が次のいずれかを表現するものではない場合にエラーになります
+
+- 型
+- 型エイリアス
+- 変数
+- 関数
+- 関数引数
+- 名前空間
+- 列挙子
+- 直接の基底クラス関係
+- 非静的メンバ変数
+
+> `meta::annotations_of_with_type(item, type)`
+
+この関数は、`meta::annotations_of(item)`の各要素`e`について、`meta::remove_const(meta::type_of(e)) == meta::remove_const(type)`となるものだけを残した`std::vector<std::meta::info>`を返します。この時、削除されなかった要素の順序は維持されます。
+
+この関数は次のどちらかを満たさない場合にエラーになります
+
+- `meta::annotations_of(item)`の評価がエラーにならない
+- `meta::dealias(type)`が型を表現しており、`meta::is_complete_type(type)`が`true`
+
+## テンプレート引数の置換
+
+```cpp{style=cppstddecl}
+namespace std::meta {
+}
+```
 
 ## 式のリフレクションと値/オブジェクトのリフレクション
 
