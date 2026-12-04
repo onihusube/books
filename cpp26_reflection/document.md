@@ -823,7 +823,7 @@ namespace std::meta {
 }
 ```
 
-`std::meta::info`型その値として掬映式の結果となるソースコードの構成要素を表現するもの（映象）を保持します。
+`std::meta::info`型はその値として掬映式の結果となるソースコードの構成要素を表現するもの（映象）を保持します。
 
 `std::meta::info`はその値が表現するものによらず単一の型を維持し、これは型指向のテンプレートメタプログラミングと大きく異なる点です。処理対象のものの情報が型などに露出せず、インスタンス化のような手順を必要としません。リフレクション処理に関与する関数はテンプレートにする必要がなく、`std::meta::info`を引数に取る単一の関数として実装できます。
 
@@ -2073,6 +2073,8 @@ static_assert(dealias(^^Y) == ^^int);
 
 他にエイリアスとして呼ばれることがあるもの（参照やポインタ、構造化束縛など）はこの関数の対象のエイリアスではありません。
 
+リフレクション機能においては型のそのエイリアスは区別されていますが、型を取り扱うメタ関数では利便性のために内部的に`meta::dealias()`をしたうえで処理するものがあります（しないものもあります）。
+
 ## クエリ
 
 ### 映象の変換
@@ -2147,12 +2149,12 @@ void example() {
 
 `meta::constant_of(r)`は`r`が定数値や定数式で使用可能オブジェクトなどを表現している場合にその定数値の映象を取得する関数です。
 
-この関数は`r`に応じて次のいずれかの映象を返します
+この関数は`r`に応じて次のいずれかのものを表現する映象を返します
 
 - `r`がアノテーションを表現している場合: そのアノテーションの値
 - `r`の表現しているものの型が配列型である場合: `r`が表現する配列を静的ストレージに配置したもの
 - `r`の表現しているものの型が関数型である場合: その関数
-- `r`が何らかの定数値: その定数値
+- `r`が何らかの定数値（オブジェクト）: その定数値（オブジェクト）の値
 
 この関数は`r`が上記いずれのものにも該当しない場合にエラーになります。
 
@@ -2818,7 +2820,7 @@ static_assert(is_literal_operator_template(^^operator""_U));
 
 テンプレート型変換演算子とコンストラクタテンプレートは直接掬映する方法が無く、それらの映象はメンバの列挙を通してのみ取得することができます。
 
-### 値とオブジェクト 
+### 変数ではないもの
 
 これらの関数は、映象が表現する変数についての判定を行うものです。
 
@@ -2836,16 +2838,46 @@ namespace std::meta {
 - `meta::is_object(r)`: `r`がオブジェクトを表現している場合
 - `meta::is_structured_binding(r)`: `r`が構造化束縛を表現している場合
 
+映象においては、変数と定数値とオブジェクトが明確に区別されています。
+
+```cpp
+constexpr int N = 0;
+
+static_assert(is_variable(^^N));
+static_assert(is_value(^^N) == false);
+static_assert(is_object(^^N) == false);
+```
+
+変数の映象から定数値の映象を得るには`meta::constant_of()`を使用し、オブジェクトの映象を得るには`meta::object_of()`を使用します。
+
+```cpp
+constexpr int N = 0;
+
+static_assert(is_value(constant_of(^^N)));
+static_assert(is_object(object_of(^^N)));
+```
+
+また、後述の`meta::reflect_constant()`や`meta::reflect_object()`などは式からそれぞれ定数値とオブジェクトの映象を取得することができます。
+
+```cpp
+constexpr int N = 0;
+
+static_assert(is_value(reflect_constant(10)));
+static_assert(is_object(reflect_object(N)));
+```
+
+変数とオブジェクトと値の違いは後のセクションで詳述します。
+
+`meta::is_structured_binding()`はそのままですが、構造化束縛もまた変数ではありません。
+
 ```cpp
 auto f() -> std::tuple<int, double> {
   return {0, 1.0};
 }
 
-constexpr int N = 0;
 const auto [a, b] = f();
 
-static_assert(is_value(^^N));
-static_assert(is_object(^^N));
+static_assert(is_variable(^^a) == false);
 static_assert(is_structured_binding(^^a));
 ```
 
@@ -3126,7 +3158,7 @@ consteval void example() {
 }
 ```
 
-`meta::reflect_constant()`もクラス型の式に対してはオブジェクトの映象を取得することができますが、そちらの場合はそれをコピーした別の（おそらく映象内に保持される）オブジェクトの映象となります。一方、`meta::reflect_object()`の場合は既に生存期間にあるオブジェクトの直接の（コピーではない）映象を取得することができます。
+`meta::reflect_constant()`もクラス型の式に対してはオブジェクトの映象を取得することができますが、そちらの場合はそれをコピーした別の（映象が保持する）オブジェクトの映象となります。一方、`meta::reflect_object()`の場合は既に生存期間にあるオブジェクトの直接の（コピーではない）映象を取得することができます。
 
 ```cpp
 struct S {
@@ -3180,13 +3212,6 @@ consteval void example(void (*fp)(int)) {
 
 int main() {
   example(f);
-}
-```
-
-## `meta::access_context`
-
-```cpp{style=cppstddecl}
-namespace std {
 }
 ```
 
@@ -3511,7 +3536,7 @@ namespace std::meta {
 
 どちらも、テンプレートの文脈（定数テンプレートパラメータやパラメータパック展開など）にそのまま接続できないことで使いにくさが生じるものです。
 
-これらの関数に対して昇格させた配列の映象を返す事によって、後述のスプライス式（`[: r :]`）を使用できるようになることで昇格させた配列をテンプレートの文脈へ引き渡しやすくなります。
+これらの関数とは異なり昇格させた配列の映象を返す事によって、後述のスプライス式（`[: r :]`）を使用できるようになり、昇格させた配列をテンプレートの文脈へ引き渡しやすくなります。
 
 ```cpp
 // NTTPで使用可能な固定長文字列型
@@ -3551,8 +3576,8 @@ struct SoaVector {
   ...
   
   // Pointers型の非静的メンバ（=各配列）のリフレクションを列挙
-  static constexpr auto ptr_mems1 = define_static_array(nsdms(^^Pointers));
-  static constexpr auto ptr_mems2 = reflect_constant_array(nsdms(^^Pointers));
+  static constexpr auto ptr_mems1 = define_static_array(nonstatic_data_members_of(^^Pointers));
+  static constexpr auto ptr_mems2 = reflect_constant_array(nonstatic_data_members_of(^^Pointers));
   ...
 
   auto operator[](size_t idx) const {
@@ -3566,8 +3591,6 @@ struct SoaVector {
   }
 };
 ```
-
-`nsdms()`は後述する`meta::nonstatic_data_members_of()`の略記で、受け取ったクラス型の映象からそのクラスの非静的メンバ変数の映象を取得するものです。
 
 ### `std::define_static_string()`、`std::define_static_array()`、`std::define_static_object()`
 
@@ -3642,9 +3665,230 @@ if constexpr (meta::is_class_type(^^U) || meta::is_union_type(^^U)) {
 
 この関数は単一オブジェクトを扱うための`std::define_static_array(r)`の特別な場合でもあります。
 
-## エイリアスの扱い
+## 変数と値とオブジェクト
 
-https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p2996r13.html#handling-aliases
+映象は変数を表現することができる一方で、定数値やオブジェクトを直接保持することもあります。また、オブジェクトを表現する場合もあります。普段のC++プログラミングではこの3つのものをここまで区別することは中々ないため、リフレクション機能におけるこのような区別はかなりややこしく感じるのではないかと思います。
+
+ここまででこれらのものを扱うメタ関数が一通り出そろったため、最後にこれらの区別とその意味、各関数の違いなどを整理します。
+
+規格においては、オブジェクトとはそれを構成する値がストレージに配置されたものの事を言います。オブジェクトはコンパイル時でも実行時でもどこかのストレージ上に実体を持ち、オブジェクトは値+ストレージの組でもあります。
+
+変数は変数宣言によって導入され、宣言とともにそれが指定する記憶域にオブジェクトを初期化します。この時、変数名として指定される名前はそのオブジェクトと結び付けられ、そのオブジェクトを示す名前として使用可能になります。このため、普段のプログラミングにおいては変数==オブジェクトとみなすことができます。また、参照はオブジェクトに対する別名として機能します。
+
+ただし、オブジェクトは変数宣言のみによって導入されるものではありません。例えば`new`式によっても導入され、この場合のオブジェクトには対応する名前がありません。
+
+値とはオブジェクトの構成要素・状態のことですが、オブジェクトではない値とはどこのストレージにも配置されておらず、その実体を持たないものの事を言います。prvalueという値カテゴリに属する式の結果はオブジェクトではない値です。
+
+```cpp
+0 // リテラルは値
+
+struct S {};
+
+S{} // クラス型のprvalueは値
+```
+
+オブジェクトではない値は、オブジェクトを初期化するために使用できます。
+
+オブジェクトはユーザー定義のクラス型のインスタンスの事のみを指すというのは良くある誤解で、`int`型などの組み込み型もオブジェクトを構成しえます（言葉は同じですが、オブジェクト指向のオブジェクトとは関係ない概念です）。
+
+```cpp
+int n = 1;  // 変数nは値1で初期化されたint型オブジェクトを示す
+int& r = n; // 参照rはnの示すオブジェクトの別名
+```
+
+変数名に対して掬映して得られるのはその変数そのものを表現する映象です。これはオブジェクトでも値でもありませんが、オブジェクトを示しているものです。
+
+```cpp
+void example() {
+  int n;
+
+  constexpr auto r = ^^n; // 変数の映象
+
+  static_assert(is_variable(r));
+  static_assert(is_object(r) == false);
+  static_assert(is_value(r) == false);
+}
+```
+
+映象における変数とオブジェクトの違いは、その名前を見ているかストレージ上の実体を見ているのかの違いです。
+
+```cpp
+int x = 10;
+int& y = x;
+
+// 変数の映象の比較
+// xとyはコード上で別の変数（参照）
+static_assert(^^x != ^^y); 
+
+// オブジェクトの映象の比較
+// yはxの示すオブジェクトを参照しているので、指している実体は同じ
+static_assert(object_of(^^x) == object_of(^^y)); 
+```
+
+オブジェクト・変数と定数値の違いは、その実体に着目するかどうかです。
+
+```cpp
+constexpr int a = 42;
+constexpr int b = 42;
+
+// aとbは異なる変数
+static_assert(^^a != ^^b);
+
+// aとbは異なるオブジェクトである
+static_assert(object_of(^^a) != object_of(^^b)); 
+
+// aもbもその値は42
+static_assert(constant_of(^^a) == constant_of(^^b));
+```
+
+メタ関数のうちオブジェクトや定数値を扱うものはいくつかありましたが、それらは微妙に異なる動作をし、異なる目的のためのものです。
+
+|メタ関数|引数|得られるもの|
+|---|---|---|
+|`object_of()`|映象|引数が表現するものが示すオブジェクトを表現する映象|
+|`constant_of()`|映象|引数が表現するものの値（定数値）を保持する映象|
+|`reflect_constant()`|式|引数の式の結果の定数値/オブジェクトを保持する映象|
+|`reflect_object()`|式|引数の式の結果が指定するオブジェクトを表現する映象|
+|`reflect_constant_array()`|式（範囲）|引数の範囲からコピーした静的配列の映象|
+|`reflect_constant_string()`|式（文字範囲）|引数の文字列からコピーした静的文字列の映象|
+
+```cpp
+int x = 10;
+constexpr int a = 42;
+
+consteval void example() {
+  // 変数の映象からその変数が示すオブジェクトの映象を得る
+  info r1 = object_of(^^x);
+
+  // 変数の映象からその変数の示すオブジェクトの値（定数値）の映象を得る
+  info r2 = constant_of(^^a);
+
+  // 定数値から定数値の映象を得る
+  info r3 = reflect_constant(20);
+
+  // 定数オブジェクトから定数オブジェクトの映象を得る
+  info r4 = reflect_object(a);
+
+  // 定数式における範囲からそれをコピーした静的配列の映象を得る
+  info r5 = reflect_constant_array(std::array{1, 2, 3});
+
+  // 定数式における文字列範囲からそれをコピーした静的文字列の映象を得る
+  info r6 = reflect_constant_string("string");
+}
+```
+
+これらの関数はすべて`meta::info`の値である映象を返します。
+
+`meta::is_value()`と`meta::is_object()`はそれぞれ映象が定数値を保持しているか、オブジェクトを保持・表現しているかを調べるメタ関数でした。上記の関数の結果の映象とその状態に対して`meta::is_value()`と`meta::is_object()`の結果をまとめると次のようになります
+
+
+|メタ関数|戻り値の状態|`is_value()`|`is_object()`|
+|---|---|---|---|
+|`object_of()`|オブジェクトを表現|`false`|`true`|
+|`constant_of()`|定数値を保持|`true`|`false`|
+|`constant_of()`|オブジェクトを保持|`false`|`true`|
+|`reflect_constant()`|定数値を保持|`true`|`false`|
+|`reflect_constant()`|オブジェクトを保持|`false`|`true`|
+|`reflect_object()`|オブジェクトを表現|`false`|`true`|
+|`reflect_constant_array()`|静的配列を表現|`false`|`false`|
+|`reflect_constant_string()`|静的文字列を表現|`false`|`false`|
+
+映象がオブジェクトを表現している場合、その表現の仕方には2パターンあります。すなわち、映象が内部的にオブジェクトを保持している場合と、どこか別の場所に配置されているオブジェクトを表現している場合です。
+
+掬映演算子によってオブジェクトの映象を取得することはできないため、この違いは使用するメタ関数の違いでもあり、`meta::constant_of()`と`meta::reflect_constant()`では引数によってこの違いが生じます。
+
+```cpp
+constexpr int N = 10;
+
+struct S {};
+constexpr S s{};
+
+void example1() {
+  // 変数から定数値の映象を得る
+  constexpr info r1 = constant_of(^^N);
+
+  static_assert(is_value(r1));
+  static_assert(is_object(r1) == false);
+
+  // 変数から定数オブジェクトの映象を得る
+  constexpr info r2 = constant_of(^^s);
+
+  static_assert(is_value(r2) == false);
+  static_assert(is_object(r2));
+}
+
+void example2() {
+  // 定数変数から定数値の映象を得る
+  constexpr info r1 = reflect_constant(N);
+
+  static_assert(is_value(r1));
+  static_assert(is_object(r1) == false);
+
+  // 定数変数から定数オブジェクトの映象を得る
+  constexpr info r2 = reflect_constant(s);
+
+  static_assert(is_value(r2) == false);
+  static_assert(is_object(r2));
+}
+```
+
+値とは必ずしも組み込み型の姿をしておらず、クラス型の場合は様々な型の値が複合的に組み合わされたものがその値となります。C++の定数式ではクラス型のオブジェクトを扱うことができるため、定数値には定数式内のクラス型オブジェクトの値も含まれます。
+
+このことを反映し、この2つの関数は定数値としてオブジェクトの定数値も返します
+
+- `meta::constant_of(r)`: `r`が定数式で使用可能なオブジェクトを示す変数や参照を表現する場合、そのオブジェクトを保持する映象を返す
+- `meta::reflect_constant(expr)`: `expr`がクラス型（構造的な型）の定数式である場合、その式の結果のオブジェクトを保持する映象を返す
+
+そして、映象が定数値を表現する場合、その値は映象内で保持されるものになります。このため、この2つの関数がオブジェクトを表現する映象を返す場合、そのオブジェクトは映象内で保持されており、入力からコピー（ムーブ）されたものです。
+
+一方、`meta::object_of()`と`meta::reflect_object()`は引数が示すオブジェクトを表現する映象を返し、それは値（定数値）ではありません。どちらの関数においても、表現可能なオブジェクトは定数式で使用可能なものに限り、結果の映象はオブジェクトを保持せず、内部的にはおそらくその参照を保持しているような状態になります。
+
+`meta::object_of()`と`meta::reflect_object()`はオブジェクトの映象を取得するものであるため、対象のオブジェクトは実体をもった（ストレージに配置された）値である必要があります。
+
+```cpp
+struct S { int m; };
+constexpr S s{42};
+
+void example1() {
+  constexpr info r1 = constant_of(^^s);
+  constexpr info r2 = reflect_object(s);
+
+  // どちらもオブジェクトを表現している
+  static_assert(is_object(r1));
+  static_assert(is_object(r2));
+
+  // それぞれ異なるオブジェクト
+  static_assert(r1 != r2);
+
+  // 値は同一
+  static_assert(r1 == constant_of(r2));  
+}
+```
+
+この例では、`r2`の初期化を`object_of(^^s)`に変えても結果は同じです。
+
+`meta::object_of()`と`meta::reflect_object()`の返すオブジェクトの映象は実体のあるオブジェクトを表現しているものであるため、参照の初期化に対して使用できるオブジェクトを返します。
+
+```cpp
+template <int &>
+void fn();
+
+int n = 0;
+constexpr auto r1 = substitute(^^fn, {reflect_object(n)});  // ok
+constexpr auto r2 = substitute(^^fn, {object_of(^^n)});     // ok
+```
+
+一方で、`meta::constant_of()`と`meta::reflect_constant()`の返すオブジェクトの映象はあくまで定数値としてオブジェクトを扱うため、このような用途に使用できません（その値はprvalueとなります）。
+
+```cpp
+constexpr int N = 0
+constexpr auto r3 = substitute(^^fn, {reflect_constant(N)});  // ng
+constexpr auto r4 = substitute(^^fn, {constant_of(^^N)});     // ng
+```
+
+映象がオブジェクトを保持する場合、その内部にストレージを提供しているように思えますが、これはあくまで実装の都合でそのように見えるだけであり、リフレクション機能としての扱いはオブジェクトではなく定数値です。実際、動作の規定に垣間見えているように、映象がオブジェクトを保持する場合の扱いは定数テンプレートパラメータ（NTTP）と同じです（NTTPは常にprvalueであり、実体を持たない）。
+
+この節では映象の保持と表現を使い分けていますが、本書の他の部分では映象は常に他の何かを表現するものとして扱います。
 
 ## memo
 
