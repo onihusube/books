@@ -910,7 +910,7 @@ static_assert(^^x != ^^S::y);
 static_assert(^^S::y == static_data_members_of(^^S)[0]);
 ```
 
-`std::meta::static_data_members_of()`はクラス・構造体を表現する映象からその静的メンバ変数に関する映象の列を取得するメタ関数です。
+`std::meta::static_data_members_of()`はクラス・構造体を表現する映象からその静的メンバ変数に関する映象の`std::vector`を取得するメタ関数です。
 
 2は`std::meta::reflect_constant()`や`std::meta::constant_of()`で得られる定数値の映象の比較についてで、これはその値の等価性による比較になります。
 
@@ -1724,7 +1724,7 @@ static_assert(example()); // ok
 
 アドレス取得可能ではない関数に関する映象は実装によっては取得できる場合もあるかもしれませんが、それは保証された動作ではなく、移植性（コンパイラ間、バージョン間）がありません。そのような動作に依存したプログラムは基本的に回避するべきです。
 
-これによる影響は関数自身を掬映できない他に、`meta::members_of(^^std)`のような列挙や、関数引数の映象から`meta​::​has_identifier()`が何を返すかわからないことや`meta​::​identifier_of()`などによって識別子名を取得できないことなどがあります。
+これによる影響は関数自身を掬映できない他に、`meta::members_of(^^std)`のような列挙や、関数引数の映象から`meta::has_identifier()`が何を返すかわからないことや`meta::identifier_of()`などによって識別子名を取得できないことなどがあります。
 
 アドレス取得可能と指定されている標準ライブラリの関数は実際には非常に少なく（iostreamのマニピュレータくらい）、ほとんどの標準ライブラリ関数は映象を取得できないと思っておいた方がいいかもしれません。
 
@@ -3003,7 +3003,7 @@ C/C++言語リンケージ以外の言語リンケージをサポートする処
 
 これら以外の場合、`E`を`r`が表現する宣言の配置されているスコープそのもの、もしくはそのスコープを包含するようなスコープのうち最も内側にあるスコープ、に対応するクラス・関数・名前空間のいずれかとして
 
-- `E`が`consteval`ブロックのクロージャ型の関数呼び出し演算子である場合: `parent_of(​parent_of(^^E))`
+- `E`が`consteval`ブロックのクロージャ型の関数呼び出し演算子である場合: `parent_of(parent_of(^^E))`
 - それ以外の場合: `^^E`
 
 この関数は、`meta::has_parent(r)`が`false`の場合にエラーになります。
@@ -3107,7 +3107,7 @@ static_assert(has_template_arguments(^^V<int>));
 
 `meta::template_of(r)`は、`r`が表現するテンプレート特殊化に対応するテンプレート（特殊化前）の映象を返します。
 
-`meta::template_arguments_of(r)`は、`r`が表現するテンプレート特殊化に指定されている、テンプレート実引数の映象の列を返します。
+`meta::template_arguments_of(r)`は、`r`が表現するテンプレート特殊化に指定されている、テンプレート実引数の映象の`std::vector`を返します。
 
 あるテンプレート実引数`A`について、対応する戻り値の要素であるテンプレート実引数の映象は次のように決定されます
 
@@ -3174,8 +3174,8 @@ namespace std::meta {
 
 この関数は`r`に応じて次のいずれかの映象を返します
 
-- `r`が関数`F`を表現している場合: `F`の宣言において現れる順序で、`F`の各仮引数の映象の列
-- `r`が関数型`T`を表現している場合: `T`の仮引数リストの各型の映象の列
+- `r`が関数`F`を表現している場合: `F`の宣言において現れる順序で、`F`の各仮引数の映象の`std::vector`
+- `r`が関数型`T`を表現している場合: `T`の仮引数リストの各型の映象の`std::vector`
     - 順序はリストの宣言順
 
 この関数は、`r`が関数の映象でも関数型の映象でもない場合にエラーになります。
@@ -3477,19 +3477,480 @@ void f() {
 
 ## 型情報のクエリ
 
-## メンバのクエリ
+## メンバに関するクエリ
 
-### アクセスコンテキストとアクセシビリティ
+クラスや名前空間のメンバに関連するクエリ、特にメンバの列挙を行う方法が提供されます。
+
+### アクセスコンテキストとアクセス権
+
+クラスのメンバへアクセスしそれを列挙しようとしたときに問題になるのはクラスへのアクセス権です。例えば、クラスの外からそのクラスのメンバを列挙する際に、プライベートメンバを結果に含めるべきでしょうか？あるいは含めないべきでしょうか？
+
+この答えはどちらもあり得るのですが、C++26の静的リフレクション機能では両者を両立させるために、アクセシビリティによって結果が変わりうる場所ではアクセス権を明示するようにしています。
+
+このアクセス権を表現するクラスが`meta::access_context`です。
 
 ```cpp{style=cppstddecl}
 namespace std::meta {
+  struct access_context {
+    access_context() = delete;
+
+    consteval info scope() const;
+    consteval info designating_class() const;
+
+    static consteval access_context current() noexcept;
+    static consteval access_context unprivileged() noexcept;
+    static consteval access_context unchecked() noexcept;
+
+    consteval access_context via(info cls) const;
+  };
 }
 ```
 
-### メンバのクエリ
+これは、`meta::access_context`クラスの概要であり、どのようなメンバを保持しているかは不透明です（`meta::info`と同様）。
+
+`meta::access_context`クラスはリフレクション機能においてクラスメンバへのアクセス権を検証する際に、どこから、どのようなクラスを経由してアクセスしようとしているのかの視点・文脈の情報を保持する型です。
+
+`meta::access_context`クラスは構造的な型であり、非集成体型です。そのオブジェクト`ac`に対して、`ac.scope()`と`ac.designating_class()`のどちらかがコンパイル時専用の値であるならば`ac`もまたコンパイル時専用となります（これらのメンバ関数のどちらも空の映象を返す場合はコンパイル時専用ではない）。
+
+`meta::access_context`型の2つの値`ac1`と`ac2`は次の両方を満たす場合にテンプレート引数として等価（定数テンプレートパラメータの意味で等価）となります
+
+- `ac1.scope()`と`ac2.scope()`がテンプレート引数として等価
+- `ac1.designating_class()`と`ac2.designating_class()`がテンプレート引数として等価
+
+ユーザーは基本的に3つの`static consteval`関数からアクセス権を取得して必要なところに渡します。メタ関数の実装者は、受け取った`meta::access_context`クラスオブジェクトにアクセス（3つの非静的メンバ関数によって）してアクセス元のアクセス権を取得し、それによってアクセス範囲を調整します。
+
+リフレクション機能においてはメンバの概念がクラスだけではなく名前空間に対しても拡張されていますが、アクセス権が問題になるのは基本的にクラスメンバのみです。
+
+> `.scope()`
+> `.designating_class()`
+
+これらの関数はそれぞれ、`meta::access_context`が保持するアクセス権について、アクセス元のスコープと経由しているクラスに関する映象を返します。
+
+C++のクラスのアクセ権は、直接のアクセス元（クラス、関数、名前空間）と、経由しているクラスの情報が重要になります。`.scope()`は前者に関する情報を返し、`.designating_class()`は後者に関する情報を返します。
+
+例えば、グローバル名前空間からではクラスのプライベートメンバにアクセスできませんが、クラスのメンバ関数や`friend`関数からならアクセスできます。また、継承しているクラスの場合のメンバアクセス、特に`protected`メンバへのアクセスは継承階層のクラスに応じて変化します。
+
+この2つの関数は対応する情報が無い場合に空の映象を返します。例えば無制限アクセス権を表現する場合などに両方が空になり得ます。
+
+`meta::access_context`クラスオブジェクトは、この2つの関数が返す映象そのもの、あるいは関連するものを保持している事が想像されます。
+
+> `.via(cls)`
+
+この関数は、`.scope()`が`this->scope()`、`.designating_class()`が`cls`になるような新しい`meta::access_context`オブジェクトを返します。
+
+すなわち、現在のアクセス権に対して経由するクラスを追加します。
+
+この関数は次のどちらも満たさない場合にエラーになります
+
+- `cls`が空の映象
+- `cls`が完全なクラス型の映象
+
+### アクセス権の取得
+
+アクセス権、すなわち`meta::access_context`オブジェクトは`meta::access_context`クラスの静的`costeval`メンバ関数で行います。これら以外の経路で`meta::access_context`のオブジェクトを作成する方法は現状ありません。
 
 ```cpp{style=cppstddecl}
 namespace std::meta {
+  struct access_context {
+    ...
+
+    static consteval access_context current() noexcept;
+    static consteval access_context unprivileged() noexcept;
+    static consteval access_context unchecked() noexcept;
+  };
+}
+```
+
+> `meta::access_context::current()`
+
+この関数は次のような`meta::access_context`オブジェクトを返します
+
+- `.scope()`: 関数の字句的な呼び出し地点の直近のスコープに対応する関数・クラス・名前空間の映象
+- `.designating_class()`: 空
+
+この関数は、呼び出された場所に応じたアクセス権を取得するものです。
+
+この関数のスコープの定義と判定は`meta::current_function()`などのスコープ識別関数と一貫しており、そちらの関数とは異なりスコープ種別を識別せずに現在のスコープを取得します。
+
+したがって、デフォルトメンバ初期化子や`requires`節などのスコープ判定位置が特殊なケースはこの関数でも同様です。
+
+> `meta::access_context::unprivileged()`
+
+この関数は次のような`meta::access_context`オブジェクトを返します
+
+- `.scope()`: `^^::`
+- `.designating_class()`: 空
+
+この関数で得られるアクセス権は最も厳しいものとなります。
+
+> `meta::access_context::unchecked()`
+
+この関数は次のような`meta::access_context`オブジェクトを返します
+
+- `.scope()`: 空
+- `.designating_class()`: 空
+
+この関数で得られるアクセス権は最も緩いもので、クラス外部からそのプライベートメンバへのアクセスを自由に行うことができます。
+
+```cpp
+struct S {
+  void mf();
+};
+
+void S::mf() {
+  constexpr auto ac = access_context::current();
+
+  static_assert(ac.scope() == ^^S::mf);
+  static_assert(ac.designating_class() == info{});
+}
+
+void example() {
+  constexpr auto ac1 = access_context::current();
+
+  static_assert(ac1.scope() == ^^example);
+  static_assert(ac1.designating_class() == info{});
+
+  constexpr auto ac2 = access_context::unprivileged();
+
+  static_assert(ac2.scope() == ^^::);
+  static_assert(ac2.designating_class() == info{});
+
+  constexpr auto ac3 = access_context::unchecked();
+
+  static_assert(ac3.scope() == info{});
+  static_assert(ac3.designating_class() == info{});
+}
+```
+
+### アクセス可能性の判定
+
+この関数は、ある対象が指定されたアクセス権でアクセス可能かを判定するものです。
+
+```cpp{style=cppstddecl}
+namespace std::meta {
+  consteval bool is_accessible(info r, access_context ctx);
+}
+```
+
+この関数はまず、`r`がクラスメンバか直接の基底クラス関係を表現するものではない場合`true`を返します。ただし、この関数では無名ビットフィールドはそれが宣言されているクラスのメンバとして扱われます。また、`ctx.scope()`が空の場合も`true`を返します。
+
+そのうえで、`r`が指定するもの（クラスメンバか直接の基底クラス関係）が`ctx`の指定するアクセス権の下でアクセス可能である場合に`true`を返します。
+
+この関数は次のいずれかの場合にエラーになります
+
+- `r`の表現するものの親クラスが不完全型
+- `r`が直接の基底クラス関係の場合、その派生クラスが不完全型
+
+基本的には`ctx.scope()`が指定するスコープからアクセスできるものに対して`true`を返します。このスコープによる判定では`friend`宣言も含考慮されます。
+
+```cpp
+consteval access_context fn() {
+  return access_context::current();
+}
+
+class Cls {
+  int mem;
+
+  friend consteval access_context fn();
+
+public:
+  static constexpr auto r = ^^mem;
+};
+
+static_assert(is_accessible(Cls::r, fn()));
+static_assert(is_accessible(Cls::r, access_context::current()) == false);
+static_assert(is_accessible(Cls::r, access_context::unchecked()));
+```
+
+`meta::access_context`の`.designating_class()`は手動で設定しない限り常に空です。この設定が有効なのは、基底クラスの`protected`なメンバに対して派生クラスからアクセスする際のアクセス権を再現する時です。
+
+```cpp
+struct Base {
+  int pub;
+protected:
+  int prot;
+};
+
+struct Derived : Base {
+  void fn() {
+    this->prot = 42;  // ok
+
+    auto mptr1 = &Derived::prot; // ok
+    auto mptr2 = &Base::prot;    // ng
+  }
+};
+```
+
+基底クラスの`protected`メンバ（あるいは`protected`継承している基底クラスの`protected`/`public`メンバ）へのアクセスは少し複雑で、例えば上記例のようにメンバポインタを形成する際に基底クラス経由の指定が禁止されています。
+
+このようなアクセス権を再現するための仕組みが`meta::access_context`の`.via()`と`.designating_class()`です。デフォルトの状態（`.designating_class()`が空）のアクセス権だと派生クラスから基底クラスへのアクセスは`public`なものしか許可されませんが、`.via()`に本来（通常のコードで）アクセス可能なクラスに関する映象を指定しておくことで、そのアクセス経路をアクセス権に加えることができます。
+
+```cpp
+struct Derived : Base {
+  void fn() {
+    constexpr auto ctx1 = access_context::current();
+    constexpr auto ctx2 = ctx1.via(^^Derived);
+
+    static_assert(is_accessible(^^Derived::pub, ctx1));
+    static_assert(is_accessible(^^Derived::prot, ctx1) == false);
+    static_assert(is_accessible(^^Base::prot, ctx1) == false);
+
+    static_assert(is_accessible(^^Derived::prot, ctx2));
+    static_assert(is_accessible(^^Base::prot, ctx2));
+  }
+};
+```
+
+なお、この関数は`access_context::unchecked()`から取得したアクセス権に対しては常に`true`を返します。
+
+### メンバの列挙
+
+この関数は、あるクラスまたは名前空間のメンバの映象をすべて取得するものです。
+
+```cpp{style=cppstddecl}
+namespace std::meta {
+  consteval vector<info> members_of(info r, access_context ctx);
+}
+```
+
+この関数は、`meta::dealias(r)`が表すエンティティのメンバ`M`のうち、`meta::is_accessible(^^M, ctx)`が`true`になるものの映象の`std::vector`を返します。
+
+この関数は、この関数の評価コンテキスト内で`meta::dealias(r)`が完全なクラス型あるいは名前空間のどちらかを表現するものではない場合、エラーになります。
+
+この関数の定義するところのメンバとは次のものです
+
+- クラス型または列挙型
+- 型エイリアス
+- テンプレート
+    - クラステンプレート
+    - 関数テンプレート
+    - 変数テンプレート
+    - エイリアステンプレート
+    - コンセプト
+- 変数または参照
+    - その型に推論されていないプレースホルダ型が含まれないもの
+- 関数
+    - 関数`F`に対して次の条件を満たすものに限る
+      - `F`の型に推論されていないプレースホルダ型が含まれない
+      - `F`の制約が満たされている
+      - `F`がデストラクタの候補である場合、それが選択されたデストラクタである
+- 非静的メンバ変数
+- 名前空間
+- 名前空間エイリアス
+- 無名ビットフィールド
+
+特に、次のものはメンバとはみなされません
+
+- スコープを持たない列挙子
+- テンプレートの特殊化
+- クロージャ型
+- `friend`宣言
+- 基底クラス
+- ネストした無名共用体のメンバ
+
+取得できるメンバは、その宣言がこの関数の呼び出し地点に先行するものに限られます。
+
+クエリ対象がクロージャ型の場合、確実に取得可能なメンバは関数呼び出し演算子（テンプレート）のみです。他のメンバ（特殊メンバ関数およびキャプチャ）が列挙可能かどうかは実装定義とされます。
+
+戻り値の`std::vector`への格納順序は、基本的にその宣言順になります。暗黙的に宣言された特殊メンバ関数（明示的に宣言されていないもの）は、ユーザーが明示的に宣言したメンバの後に挿入されます（暗黙的に宣言された特殊メンバ関数の間での順序は未規定）。
+
+```cpp
+namespace NS {
+  void f();
+
+  int N = 0;
+}
+static_assert(members_of(^^NS, access_context::current()).size() == 2);
+
+namespace NS {
+  int M = 0;
+}
+static_assert(members_of(^^NS, access_context::current()).size() == 3);
+```
+
+クラスの例
+
+```cpp
+struct B {};
+
+struct S : B {
+  enum E {
+    // メンバとみなされない
+    A, B, C
+  };
+
+  // 無名共用体は型とその暗黙のオブジェクトがメンバとして導入される
+  union {
+    // メンバとみなされない
+    int a;
+    int b;
+  };
+
+  friend std::vector<int>;
+
+  // メンバとみなされる
+  int m;
+
+  static constexpr int N = 0;
+
+  void f();
+};
+
+static_assert(members_of(^^S, access_context::current()).size() == (3 + 3 + 6));
+
+int main() {
+  template for (auto r : define_static_array(members_of(^^S, access_context::current()))) {
+    std::println("{}", display_string_of(r));
+  }
+}
+```
+
+このクラスではメンバとして列挙されるのは、明示的に宣言されている3つのメンバ（後ろ3つ）に加えて、列挙型`E`（列挙子は含まない）と無名共用体型とその暗黙のオブジェクト（どちらも無名、そのメンバは含まない）、そして暗黙的に宣言された特殊メンバ関数（6）の合計12個のものです。
+
+```cpp
+class B {};
+
+struct S : B {
+private:
+  class I;
+public:
+  int m;
+};
+
+// 6つの特殊メンバ関数と1つの公開メンバ
+static_assert(members_of(^^S, access_context::current()).size() == 7);
+
+// 全てのメンバを列挙（基底クラスは除く）
+static_assert(members_of(^^S, access_context::unchecked()).size() == 8);
+```
+
+モジュールの例
+
+```cpp
+/// 翻訳単位1
+export module M;
+
+namespace NS {
+  export int m;
+  static int l;
+}
+static_assert(members_of(^^NS, access_context::current()).size() == 2);
+
+/// 翻訳単位2
+import M;
+
+// NS::lはこの場所から列挙可能ではない
+static_assert(members_of(^^NS, access_context::current()).size() == 1);
+```
+
+### クラスのメンバ・サブオブジェクトの列挙
+
+これらの関数はクラス（列挙型）の特定のメンバやサブオブジェクトの列挙を行うものです。
+
+```cpp{style=cppstddecl}
+namespace std::meta {
+  consteval vector<info> bases_of(info type, access_context ctx);
+  consteval vector<info> static_data_members_of(info type, access_context ctx);
+  consteval vector<info> nonstatic_data_members_of(info type, access_context ctx);
+  consteval vector<info> subobjects_of(info type, access_context ctx);
+  consteval vector<info> enumerators_of(info type_enum);
+}
+```
+
+これらの関数は、次のものを返します
+
+- `meta::bases_of(type, ctx)`: `meta::dealias(type)`が表現するクラスを`C`とする
+    - `C`の直接の基底クラス関係`B`のうち、`is_accessible(^^B, ctx)`である映象の`std::vector`を返す
+    - 戻り値の直接の基底クラス関係は、`C`の定義の基底クラスリストに現れる順番で格納される
+- `meta::static_data_members_of(type, ctx)`: `meta::members_of(type, ctx)`の結果`std::vector`の各要素`e`について、`meta::is_variable(e)`であるものだけを残した`std::vector`
+- `meta::nonstatic_data_members_of(type, ctx)`: `meta::members_of(type, ctx)`の結果`std::vector`の各要素`e`について、`meta::is_nonstatic_data_member(e)`であるものだけを残した`std::vector`
+- `meta::subobjects_of(type, ctx)`: `meta::bases_of(type, ctx)`の結果に`meta::nonstatic_data_members_of(​type,​ ctx)`の結果を付け加えた`std::vector`
+- `meta::enumerators_of(type_enum)`: `meta::dealias(type_enum)`が表現する列挙型の各列挙子に対応する映象をその前言順で格納した`std::vector`
+
+`meta::static_data_members_of()`、`meta::nonstatic_data_members_of()`、`meta::subobjects_of()`ではいずれも、内部で使用する別の関数から取得した`std::vector`の順序が（結果に残る要素については）維持された状態で返されます。
+
+これらの関数は、次の場合にエラーになります
+
+- `meta::bases_of(type, ctx)`: `meta::dealias(type)`が評価コンテキスト内で完全型のクラス型を表現していない場合
+- `meta::static_data_members_of(type, ctx)`: `meta::dealias(type)`が評価コンテキスト内で完全型のクラス型を表現していない場合
+- `meta::nonstatic_data_members_of(type, ctx)`: `meta::dealias(type)`が評価コンテキスト内で完全型のクラス型を表現していない場合
+- `meta::subobjects_of(type, ctx)`: `meta::dealias(type)`が評価コンテキスト内で完全型のクラス型を表現していない場合
+- `meta::enumerators_of(type_enum)`: 次の両方を満たす場合
+    - `meta::dealias(type_enum)`が列挙型を表現していない
+    - `meta::is_enumerable_type(​type_enum)`が`true`ではない場合
+
+```cpp
+struct B1 {};
+struct B2 {};
+struct B3 {};
+
+struct D: B1, B2, B3 {
+  static inline int N = 0;
+
+  int m;
+  int n;
+};
+
+static_assert(bases_of(^^D, access_context::current()).size() == 3);
+static_assert(static_data_members_of(^^D, access_context::current()).size() == 1);
+static_assert(nonstatic_data_members_of(^^D, access_context::current()).size() == 2);
+static_assert(subobjects_of(^^D, access_context::current()).size() == 5);
+```
+```cpp
+enum class E {
+  A, B, C
+};
+
+static_assert(enumerators_of(^^E).size() == 3);
+```
+
+### アクセス権の確認
+
+これらの関数は、指定されたアクセス権によってメンバ関数を列挙した際に、アクセスできないものが無いかどうかを判定するものです。
+
+```cpp{style=cppstddecl}
+namespace std::meta {
+  consteval bool has_inaccessible_nonstatic_data_members(info r, access_context ctx);
+  consteval bool has_inaccessible_bases(info r, access_context ctx);
+  consteval bool has_inaccessible_subobjects(info r, access_context ctx);
+}
+```
+
+これらの関数は、次のような結果を返します
+
+- `meta::has_inaccessible_nonstatic_data_members(r, ctx)`: `meta::nonstatic_data_members_of(r, meta::access_context::unchecked())`の結果の各`R`について、`meta::is_accessible(R, ctx)`が`false`になるものがある場合は`true`を返し、無い場合は`false`を返す
+- `meta::has_inaccessible_bases(r, ctx)`: `meta::bases_of(r, meta::access_context::unchecked())`の結果の各`R`について、`meta::is_accessible(R, ctx)`が`false`になるものがある場合は`true`を返し、無い場合は`false`を返す
+- `meta::has_inaccessible_subobjects(r, ctx)`: `has_inaccessible_bases(r, ctx) || has_inaccessible_nonstatic_data_members(r, ctx)`
+
+上2つの関数は次の場合にエラーになります
+
+- `meta::has_inaccessible_nonstatic_data_members(r, ctx)`: 次のどちらかの場合
+    - `meta::nonstatic_data_members_of(r, meta::access_context::unchecked())`の評価が例外によって終了する場合
+    - `r`がクロージャ型を表現している場合
+- `meta::has_inaccessible_bases(r, ctx)`: `meta::bases_of(r, meta::access_context::unchecked())`の評価が例外によって終了する場合
+
+```cpp
+struct S {
+  int n;
+};
+
+class B1 {};
+class B2 {};
+
+class C : public B1 {
+  int n;
+};
+
+class D : public B1, private B2 {};
+
+void example() {
+  constexpr auto ac = access_context::current();
+
+  static_assert(has_inaccessible_nonstatic_data_members(^^S, ac) == false);
+  static_assert(has_inaccessible_nonstatic_data_members(^^C, ac));
+
+  static_assert(has_inaccessible_bases(^^C, ac) == false);
+  static_assert(has_inaccessible_bases(^^D, ac));
 }
 ```
 
@@ -3502,7 +3963,7 @@ namespace std::meta {
 
 ## アノテーション
 
-クラスや関数等に付与されたアノテーションを取得する関数についてはアノテーションの章で紹介しました。ここではメタ関数のしての振る舞いについてを説明します。
+クラスや関数等に付与されたアノテーションを取得する関数についてはアノテーションの章で紹介しました。ここではメタ関数としての振る舞いについてを説明します。
 
 ```cpp{style=cppstddecl}
 namespace std::meta {
@@ -3548,7 +4009,106 @@ namespace std::meta {
 
 ```cpp{style=cppstddecl}
 namespace std::meta {
+  template<class R>
+  concept reflection_range =
+    ranges::input_range<R> &&
+    same_as<ranges::range_value_t<R>, info> &&
+    same_as<remove_cvref_t<ranges::range_reference_t<R>>, info>;;
+  
+  template<reflection_range R = initializer_list<info>>
+  consteval bool can_substitute(info templ, R&& arguments);
+
+  template<reflection_range R = initializer_list<info>>
+  consteval info substitute(info templ, R&& arguments);
 }
+```
+
+`reflection_range`コンセプトは、`meta::info`の範囲を表すコンセプトです。`std::vector<meta::info>`が最も典型的な`reflection_range`の例です。
+
+各関数の動作説明の前に、`TARG-SPLICE(x)`を次のような処理として定義しておきます
+
+- `meta::is_template(x)`が`true`: `template [: x :]`
+- `meta::is_type(x)`が`true`: `typename [: x :]`
+- それ以外の場合: `([: x :])`
+
+スプライス式についてはスプライス式の章で解説しています。これは要するに、映象`x`の表現するものに合わせてスプライス式の形を調整するものです。
+
+> `meta::can_substitute(templ, arguments)`
+
+`templ`が表現しているテンプレートを`Z`、`Args...`を`arguments`の各要素の映象に対応するprvalue定数式の列（パラメータパック）とします。
+
+この関数は、`Z<TARG-SPLICE(Args)...>`が有効なテンプレート名であり、その型が推論されていないプレースホルダ型を含む関数型を指すものではない場合に`true`を返し、それ以外の場合は`false`を返します。
+
+この関数は次の両方を満たす場合にエラーになります
+
+- `templ`がテンプレートを表現していない
+- `arguments`内の全ての映象がテンプレート引数として使用可能なものを表現していない
+
+この関数は次の`meta::substitute()`のテストのための関数です。ただし、`Z<TARG-SPLICE(Args)...>`を形成する際にSFINAEできないエラー（immediate context外での型置換エラー）が発生する場合はそのままコンパイルエラーになります。
+
+> `meta::substitute(templ, arguments)`
+
+`templ`が表現しているテンプレートを`Z`、`Args...`を`arguments`の各要素の映象に対応するprvalue定数式の列（パラメータパック）とします。
+
+この関数は、`^^Z<TARG-SPLICE(Args)...>`を返します。
+
+この関数は、`meta::can_substitute(templ, arguments)`が`false`の場合にエラーになります。
+
+また、`meta::can_substitute()`と同じく`Z<TARG-SPLICE(Args)...>`を形成する際にSFINAEできないエラー（immediate context外での型置換エラー）が発生する場合はそのままコンパイルエラーになります。
+
+```cpp
+void example() {
+  constexpr info alloc = substitute(^^std::pmr::polymorphic_allocator, {^^int});
+  constexpr info r = substitute(^^std::vector, {^^int, alloc});
+
+  static_assert(r == dealias(^^std::pmr::vector<int>));
+}
+```
+
+```cpp
+consteval info to_integral_constant(unsigned i) {
+  return substitute(^^std::integral_constant, {^^unsigned, reflect_constant(i)});
+}
+
+constexpr info r = to_integral_constant(2);
+static_assert(r == ^^std::integral_constant<unsigned, 2>);
+```
+
+エラーになる例
+
+```cpp
+template<class T>
+auto fn1();
+
+// 戻り値型推論が完了しない
+static_assert(can_substitute(^^fn1, {^^int}) == false);
+constexpr info r1 = substitute(^^fn1, {^^int}); // ng
+
+template<class T>
+auto fn2() {
+  // fn2<int>のインスタンス化の途中でこのアサーションが発動する
+  static_assert(^^T != ^^int);
+
+  return 0;
+}
+
+// 戻り値型推論のためにfn2<int>の本体のインスタンス化が必要だが、
+// 本体内（SFINAEできないコンテキスト）でエラー
+constexpr bool r2 = can_substitute(^^fn2, {^^int}); // ng
+```
+
+`fn2()`の例はテンプレートの置換に伴って本体のインスタンス化が必要になる例ですが、`meta::substitute()`や`meta::can_substitute()`はテンプレートパラメータの置換のみを行い、必ずしも全体のインスタンス化を必要としないため、戻り値型が指定されていればエラーにはなりません。
+
+```cpp
+template<class T>
+int fn2() {
+  static_assert(^^T != ^^int);
+
+  return 0;
+}
+
+// 戻り値型推論が不要なので宣言のみがインスタンス化される
+constexpr bool r2 = can_substitute(^^fn2, {^^int}); // ok
 ```
 
 ## 式のリフレクションと値/オブジェクトのリフレクション
@@ -3740,7 +4300,7 @@ consteval T extract-ref(info r);
 この関数は次の条件のいずれかが満たされない場合、エラーになります
 
 1. `r`が`U`の変数またはオブジェクトを表現している
-2. `std::is_convertible_v<std::remove_reference_t<U>(*)[],​ std::remove_reference_t<​T>(​*)[]>`
+2. `std::is_convertible_v<std::remove_reference_t<U>(*)[], std::remove_reference_t<T>(*)[]>`
     - `U -> T`の変換は修飾変換のみが許容される
 3. `r`が変数を表現している場合
     - その変数は定数式において使用可能である、もしくは
@@ -3772,7 +4332,7 @@ consteval T extract-member-or-function(info r);
 
 この関数は次の条件のいずれにも該当しない場合、エラーになります
 
-1. `r`がクラス`C`の直接のメンバである非静的メンバ変数を表現していて、その型が`X`であり、`T`と`X C::*`が類似の型であり、かつ`std::is_convertible_v<X C​::​*, T>`が`true`である場合
+1. `r`がクラス`C`の直接のメンバである非静的メンバ変数を表現していて、その型が`X`であり、`T`と`X C::*`が類似の型であり、かつ`std::is_convertible_v<X C::*, T>`が`true`である場合
 2. `r`がクラス`C`の直接のメンバである暗黙的オブジェクト引数を取る関数（型は`F`もしくは`F noexcept`）を表現し、かつ`T`が`F C::*`である場合
 3. `r`が非メンバ関数、静的メンバ関数、あるいは明示的オブジェクト引数を取る関数（型は`F`もしくは`F noexcept`）を表現し、かつ`T`が`F*`である場合
 
@@ -3968,7 +4528,7 @@ namespace std::meta {
 
 > `meta::reflect_constant_string(r)`
 
-`ranges​::​range_value_t<R>`を`CharT`とすると、まず`CharT`は文字型である必要があります。そして、`V`と`P`を次のように定義して
+`ranges::range_value_t<R>`を`CharT`とすると、まず`CharT`は文字型である必要があります。そして、`V`と`P`を次のように定義して
 
 - `V`: `CharT`のパック
     - パックの要素は`r`の各要素に対応する
@@ -3982,11 +4542,11 @@ namespace std::meta {
 
 > `meta::reflect_constant_array(r)`
 
-`ranges​::​range_value_t<R>`を`U`、`remove_all_extents_t<U>`を`T`とすると、まず次の事を満たす必要があります
+`ranges::range_value_t<R>`を`U`、`remove_all_extents_t<U>`を`T`とすると、まず次の事を満たす必要があります
 
 - `T`は構造的な型である
 - `std::copy_constructible<T>`
-- `U`が配列型でない場合、`is_constructible_v<T, ranges​::​range_reference_t<R>>`が`true`
+- `U`が配列型でない場合、`is_constructible_v<T, ranges::range_reference_t<R>>`が`true`
 
 そして、`V`と`P`を次のように定義して
 
@@ -4008,7 +4568,7 @@ namespace std::meta {
 
 - `r`やそのイテレータに関する操作によって例外が送出される場合
 - `meta::reflect_constant()`の引数の評価、`meta::reflect_constant_array()`の評価によって例外が送出される場合
-- `meta::reflect_constant()`の呼び出しによって例外（`meta​::​exception`）が送出される場合
+- `meta::reflect_constant()`の呼び出しによって例外（`meta::exception`）が送出される場合
 
 この2つの関数は`std::define_static_string()`と`std::define_static_array()`に対してより低レイヤーなもので、それらの関数の次のような問題を回避するものです
 
@@ -4116,7 +4676,7 @@ if (meta::is_array_type(meta::type_of(array))) {
 
 戻り値型の`std::span<T, N>`の`N`は次のように決まります
 
-- `std::ranges​::​size(r)`が定数式で実行可能な場合: `static_cast<size_t>(std::ranges​::​size(r))`
+- `std::ranges::size(r)`が定数式で実行可能な場合: `static_cast<size_t>(std::ranges::size(r))`
 - それ以外の場合: `std::dynamic_extent`
 
 戻り値は静的ストレージに配置された配列を参照する`std::span`を返し、その配列には`r`の各要素がコピーされています。
@@ -4373,11 +4933,11 @@ constexpr auto r4 = substitute(^^fn, {constant_of(^^N)});     // ng
 
 ## memo
 
-[Note 2: Many of the functions specified in namespace std​::​meta have semantics that can be affected by the completeness of class types represented by reflection values. For such functions, for any reflection r such that dealias(r) represents a specialization of a templated class with a reachable definition, the specialization is implicitly instantiated ([temp.inst]).
+[Note 2: Many of the functions specified in namespace std::meta have semantics that can be affected by the completeness of class types represented by reflection values. For such functions, for any reflection r such that dealias(r) represents a specialization of a templated class with a reachable definition, the specialization is implicitly instantiated ([temp.inst]).
 
 
-Let F denote a standard library function or function template. Unless F is designated an addressable function, it is unspecified if or how a reflection value designating the associated entity can be formed. For any value p of type meta​::​info that represents a reflection of a parameter of F, it is unspecified if has_identifier(p) returns true or false, and if meta​::​has_identifier(p) is true, then the ntmbs produced by meta​::​identifier_of(p) and meta​::​u8identifier_of(p) is unspecified.
-[Note 3: For example, it is possible that std​::​meta​::​members_of will not return reflections of standard library functions that an implementation handles through an extra-linguistic mechanism. — end note]
+Let F denote a standard library function or function template. Unless F is designated an addressable function, it is unspecified if or how a reflection value designating the associated entity can be formed. For any value p of type meta::info that represents a reflection of a parameter of F, it is unspecified if has_identifier(p) returns true or false, and if meta::has_identifier(p) is true, then the ntmbs produced by meta::identifier_of(p) and meta::u8identifier_of(p) is unspecified.
+[Note 3: For example, it is possible that std::meta::members_of will not return reflections of standard library functions that an implementation handles through an extra-linguistic mechanism. — end note]
 
 # `[: r :]` - スプライス式
 
