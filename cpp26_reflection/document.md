@@ -1736,7 +1736,9 @@ static_assert(example()); // ok
 
 また関連して、標準ライブラリのクラス・クラステンプレート特殊化の`private`メンバに対するリフレクション映象を取得できるかどうか、あるいはどのように取得できるかも未規定とされています。
 
-## `std::is_reflection`
+## 型特性とコンセプト
+
+### `std::is_reflection`
 
 早速`<meta>`にあるものではないですが、`<type_traits>`に関連する型特性として`std::is_reflection<T>`が追加されます。
 
@@ -1755,6 +1757,27 @@ namespace std {
 ```cpp
 static_assert(std::is_reflection_v<int> == false);
 static_assert(std::is_reflection_v<std::meta::info>);
+```
+
+### `meta::reflection_range`コンセプト
+
+`reflection_range`コンセプトは`meta::info`の範囲を表すコンセプトです。
+
+```cpp{style=cppstddecl}
+namespace std::meta {
+  template<class R>
+  concept reflection_range =
+    ranges::input_range<R> &&
+    same_as<ranges::range_value_t<R>, info> &&
+    same_as<remove_cvref_t<ranges::range_reference_t<R>>, info>;;
+}
+```
+
+`std::vector<meta::info>`が最も典型的な`reflection_range`の例です。
+
+```cpp
+static_assert(reflection_range<std::vector<info>>);
+static_assert(reflection_range<std::initializer_list<info>>);
 ```
 
 ## オーバーロードされた演算子の映象の判別
@@ -3477,6 +3500,241 @@ void f() {
 
 ## 型情報のクエリ
 
+映象が型を表現するものである場合に、その型に関する特性の判定を行いたいことは良くありそうです。映象から型を取り出すには後述のスプライス式を適切な場所で使用するなど少し面倒な方法しかありません。
+
+そこで、現在`<type_traits>`で定義されている型特性のメタ関数バージョンが用意されます。
+
+```cpp{style=cppstddecl}
+namespace std::meta {
+  // 型のカテゴリ判定
+  consteval bool is_void_type(info type);
+  consteval bool is_null_pointer_type(info type);
+  consteval bool is_integral_type(info type);
+  consteval bool is_floating_point_type(info type);
+  consteval bool is_array_type(info type);
+  consteval bool is_pointer_type(info type);
+  consteval bool is_lvalue_reference_type(info type);
+  consteval bool is_rvalue_reference_type(info type);
+  consteval bool is_member_object_pointer_type(info type);
+  consteval bool is_member_function_pointer_type(info type);
+  consteval bool is_enum_type(info type);
+  consteval bool is_union_type(info type);
+  consteval bool is_class_type(info type);
+  consteval bool is_function_type(info type);
+  consteval bool is_reflection_type(info type);
+
+  // 複合的な型のカテゴリ判定
+  consteval bool is_reference_type(info type);
+  consteval bool is_arithmetic_type(info type);
+  consteval bool is_fundamental_type(info type);
+  consteval bool is_object_type(info type);
+  consteval bool is_scalar_type(info type);
+  consteval bool is_compound_type(info type);
+  consteval bool is_member_pointer_type(info type);
+
+  // 型のプロパティ
+  consteval bool is_const_type(info type);
+  consteval bool is_volatile_type(info type);
+  consteval bool is_trivially_copyable_type(info type);
+  consteval bool is_standard_layout_type(info type);
+  consteval bool is_empty_type(info type);
+  consteval bool is_polymorphic_type(info type);
+  consteval bool is_abstract_type(info type);
+  consteval bool is_final_type(info type);
+  consteval bool is_aggregate_type(info type);
+  consteval bool is_structural_type(info type);
+  consteval bool is_signed_type(info type);
+  consteval bool is_unsigned_type(info type);
+  consteval bool is_bounded_array_type(info type);
+  consteval bool is_unbounded_array_type(info type);
+  consteval bool is_scoped_enum_type(info type);
+
+  template<reflection_range R = initializer_list<info>>
+    consteval bool is_constructible_type(info type, R&& type_args);
+  consteval bool is_default_constructible_type(info type);
+  consteval bool is_copy_constructible_type(info type);
+  consteval bool is_move_constructible_type(info type);
+
+  consteval bool is_assignable_type(info type_dst, info type_src);
+  consteval bool is_copy_assignable_type(info type);
+  consteval bool is_move_assignable_type(info type);
+
+  consteval bool is_swappable_with_type(info type1, info type2);
+  consteval bool is_swappable_type(info type);
+
+  consteval bool is_destructible_type(info type);
+
+  template<reflection_range R = initializer_list<info>>
+    consteval bool is_trivially_constructible_type(info type, R&& type_args);
+  consteval bool is_trivially_default_constructible_type(info type);
+  consteval bool is_trivially_copy_constructible_type(info type);
+  consteval bool is_trivially_move_constructible_type(info type);
+
+  consteval bool is_trivially_assignable_type(info type_dst, info type_src);
+  consteval bool is_trivially_copy_assignable_type(info type);
+  consteval bool is_trivially_move_assignable_type(info type);
+  consteval bool is_trivially_destructible_type(info type);
+
+  template<reflection_range R = initializer_list<info>>
+    consteval bool is_nothrow_constructible_type(info type, R&& type_args);
+  consteval bool is_nothrow_default_constructible_type(info type);
+  consteval bool is_nothrow_copy_constructible_type(info type);
+  consteval bool is_nothrow_move_constructible_type(info type);
+
+  consteval bool is_nothrow_assignable_type(info type_dst, info type_src);
+  consteval bool is_nothrow_copy_assignable_type(info type);
+  consteval bool is_nothrow_move_assignable_type(info type);
+
+  consteval bool is_nothrow_swappable_with_type(info type1, info type2);
+  consteval bool is_nothrow_swappable_type(info type);
+
+  consteval bool is_nothrow_destructible_type(info type);
+
+  consteval bool is_implicit_lifetime_type(info type);
+
+  consteval bool has_virtual_destructor(info type);
+
+  consteval bool has_unique_object_representations(info type);
+
+  consteval bool reference_constructs_from_temporary(info type_dst, info type_src);
+  consteval bool reference_converts_from_temporary(info type_dst, info type_src);
+
+  // 2つの型の関係性の判定
+  consteval bool is_same_type(info type1, info type2);
+  consteval bool is_base_of_type(info type_base, info type_derived);
+  consteval bool is_virtual_base_of_type(info type_base, info type_derived);
+  consteval bool is_convertible_type(info type_src, info type_dst);
+  consteval bool is_nothrow_convertible_type(info type_src, info type_dst);
+  consteval bool is_layout_compatible_type(info type1, info type2);
+  consteval bool is_pointer_interconvertible_base_of_type(info type_base, info type_derived);
+
+  template<reflection_range R = initializer_list<info>>
+    consteval bool is_invocable_type(info type, R&& type_args);
+  template<reflection_range R = initializer_list<info>>
+    consteval bool is_invocable_r_type(info type_result, info type, R&& type_args);
+
+  template<reflection_range R = initializer_list<info>>
+    consteval bool is_nothrow_invocable_type(info type, R&& type_args);
+  template<reflection_range R = initializer_list<info>>
+    consteval bool is_nothrow_invocable_r_type(info type_result, info type, R&& type_args);
+
+  // CV修飾の変更
+  consteval info remove_const(info type);
+  consteval info remove_volatile(info type);
+  consteval info remove_cv(info type);
+  consteval info add_const(info type);
+  consteval info add_volatile(info type);
+  consteval info add_cv(info type);
+
+  // 参照の変更
+  consteval info remove_reference(info type);
+  consteval info add_lvalue_reference(info type);
+  consteval info add_rvalue_reference(info type);
+
+  // 符号の変更
+  consteval info make_signed(info type);
+  consteval info make_unsigned(info type);
+
+  // 配列の変更
+  consteval info remove_extent(info type);
+  consteval info remove_all_extents(info type);
+
+  // ポインタの変更
+  consteval info remove_pointer(info type);
+  consteval info add_pointer(info type);
+
+  // その他の型の変換
+  consteval info remove_cvref(info type);
+  consteval info decay(info type);
+  template<reflection_range R = initializer_list<info>>
+    consteval info common_type(R&& type_args);
+  template<reflection_range R = initializer_list<info>>
+    consteval info common_reference(R&& type_args);
+  consteval info underlying_type(info type);
+  template<reflection_range R = initializer_list<info>>
+    consteval info invoke_result(info type, R&& type_args);
+  consteval info unwrap_reference(info type);
+  consteval info unwrap_ref_decay(info type);
+}
+```
+
+数が多いことと対応するメタ関数の動作が比較的知られていることから、細かく1つづつ説明はせずに共通する性質だけを説明します。
+
+まず、これらのメタ関数は対応する型特性と同じ名前をしているか、元の名前+`_type`サフィックスの形の名前をしています。型特性関数は引数として型を受け取って型か値を`::type`/`::value`で返しますが、メタ関数は関数であり`meta::info`を受け取って`meta::info`か`bool`を返します。
+
+ここでのメタ関数は、その名前から特定される対応する型特性に対して、引数で受け取った映象の型・型エイリアスを型引数として渡して、結果の`::type`を`meta::info`で、`::value`はそのまま返します。
+
+```cpp
+// bool値を返すもの
+static_assert(is_scalar_type(^^int));
+static_assert(std::is_scalar_v<int>);
+
+static_assert(is_same_type(^^int, ^^int));
+static_assert(std::is_same_v<int, int>);
+
+// 型を返すもの
+constexpr info r = remove_const(^^const int&);
+using t = std::remove_const_t<const int&>;
+```
+
+元の型特性が可変長テンプレート引数を受け取るものである場合、メタ関数は対応する引数として`reflection_range`を受け取ります。
+
+```cpp
+using F = int(*)(int, double, char);
+
+constexpr info r = invoke_result(^^F, {^^int, ^^double, ^^char});
+using t = std::invoke_result_t<F, int, double, char>;
+```
+
+ただし、メタ関数の呼び出しによって対応する型特性のインスタンス化は必ずしも発生しません。
+
+これらのメタ関数の呼び出しに当たっては、対応する型特性の事前条件等の違反に対してエラーになる場合があります。具体的には次のいずれかの場合はメタ関数の呼び出しはエラーになります
+
+- メタ関数の`meta::info`型の引数`p`について、`meta::is_type(p)`が`false`になるものがある
+- メタ関数の`reflection_range`引数`r`について、`std::ranges​::​​all_of(​r, meta::is_type)`が`false`になる
+- 対応する型特性の適格要件（Mandates）を満たさない
+- 型の映象を返すメタ関数の呼び出しに際して、対応する型特性の特殊化に`::type`が存在しない
+- 値を返すメタ関数の呼び出しに際して（その戻り値型を`R`とすると）、対応する型特性の特殊化の`::value`の`R`型への変換が定数式で実行できない場合
+
+次の場合はエラー（`meta::exception`送出）ではなくコンパイルエラーになります
+
+- メタ関数の呼び出しに際して対応する型特性の特殊化のインスタンス化が、不完全型への依存に起因して未定義動作を起こす
+
+最後に、これらのメタ関数では引数に型エイリアスの映象を渡してもそれを型と区別して扱うようなことは無く、直観的な結果（`meta::dealias()`を通したような）を得ることができます。また、型の映象を返すメタ関数が型エイリアスの映象を返す事はありません。 
+
+```cpp
+using I = int;
+
+static_assert(^^int != ^^I);
+static_assert(is_same_type(^^int, ^^I));
+```
+
+### 特定用途の型特性
+
+`<type_traits>`にあるものではなく、`std::tuple`などの特定のライブラリ型に関する型特性等に対応するメタ関数も用意されています。
+
+```cpp{style=cppstddecl}
+namespace std::meta {
+  consteval size_t tuple_size(info type);
+  consteval info tuple_element(size_t index, info type);
+
+  consteval bool is_applicable_type(info fn, info tuple);
+  consteval bool is_nothrow_applicable_type(info fn, info tuple);
+  consteval info apply_result(info fn, info tuple);
+
+  consteval size_t variant_size(info type);
+  consteval info variant_alternative(size_t index, info type);
+
+  consteval strong_ordering type_order(info type_a, info type_b);
+}
+```
+
+基本的な性質は先ほどのメタ関数と同じで、対応する型特性が型を返す場合はその型を表現する映象を返し、値を返す場合はそのまま返します。
+
+`meta::is_applicable_type()`、`meta::is_nothrow_applicable_type()`、`meta::apply_result()`に対応する型特性はC++26で追加されたもので、`std::apply`による呼び出し可能性やその結果を取得するものです。
+
+`meta::type_order()`に対応する型特性`std::type_order`もC++26で追加されたもので、2つの型の間に実装定義の順序付けを行うものです。
+
 ## メンバに関するクエリ
 
 クラスや名前空間のメンバに関連するクエリ、特にメンバの列挙を行う方法が提供されます。
@@ -4269,12 +4527,6 @@ namespace std::meta {
 
 ```cpp{style=cppstddecl}
 namespace std::meta {
-  template<class R>
-  concept reflection_range =
-    ranges::input_range<R> &&
-    same_as<ranges::range_value_t<R>, info> &&
-    same_as<remove_cvref_t<ranges::range_reference_t<R>>, info>;;
-  
   template<reflection_range R = initializer_list<info>>
   consteval bool can_substitute(info templ, R&& arguments);
 
@@ -4282,8 +4534,6 @@ namespace std::meta {
   consteval info substitute(info templ, R&& arguments);
 }
 ```
-
-`reflection_range`コンセプトは、`meta::info`の範囲を表すコンセプトです。`std::vector<meta::info>`が最も典型的な`reflection_range`の例です。
 
 各関数の動作説明の前に、`TARG-SPLICE(x)`を次のような処理として定義しておきます
 
