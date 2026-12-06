@@ -3797,12 +3797,6 @@ struct S : B {
 };
 
 static_assert(members_of(^^S, access_context::current()).size() == (3 + 3 + 6));
-
-int main() {
-  template for (auto r : define_static_array(members_of(^^S, access_context::current()))) {
-    std::println("{}", display_string_of(r));
-  }
-}
 ```
 
 このクラスではメンバとして列挙されるのは、明示的に宣言されている3つのメンバ（後ろ3つ）に加えて、列挙型`E`（列挙子は含まない）と無名共用体型とその暗黙のオブジェクト（どちらも無名、そのメンバは含まない）、そして暗黙的に宣言された特殊メンバ関数（6）の合計12個のものです。
@@ -3860,7 +3854,7 @@ namespace std::meta {
 これらの関数は、次のものを返します
 
 - `meta::bases_of(type, ctx)`: `meta::dealias(type)`が表現するクラスを`C`とする
-    - `C`の直接の基底クラス関係`B`のうち、`is_accessible(^^B, ctx)`である映象の`std::vector`を返す
+    - `C`の直接の基底クラス関係`(C, B)`のリストのうち、`is_accessible(^^B, ctx)`である映象の`std::vector`を返す
     - 戻り値の直接の基底クラス関係は、`C`の定義の基底クラスリストに現れる順番で格納される
 - `meta::static_data_members_of(type, ctx)`: `meta::members_of(type, ctx)`の結果`std::vector`の各要素`e`について、`meta::is_variable(e)`であるものだけを残した`std::vector`
 - `meta::nonstatic_data_members_of(type, ctx)`: `meta::members_of(type, ctx)`の結果`std::vector`の各要素`e`について、`meta::is_nonstatic_data_member(e)`であるものだけを残した`std::vector`
@@ -3954,10 +3948,276 @@ void example() {
 }
 ```
 
-### レイアウト情報
+### 直接の基底クラス関係
+
+`meta::bases_of()`が返す基底クラスの情報は単なる基底クラス型の映象の`std::vector`ではなく、直接の基底クラス関係（direct base class relationship）を表現した映象の`std::vector`です。
+
+直接の基底クラス関係とは、ある派生クラス`D`の基底クラスリストで指定されている各基底クラス`B`について、その順序対`(D, B)`として定義されます。`D`に対する`B`においては継承の継承のような間接継承をしている`B`は直接の基底クラス関係を持ちえません。
+
+単に型の映象（のリスト）ではなく派生クラスの情報も含んでいることで、スプライス式（後述）でコード要素に戻す際の妥当性を検証できるようになったり、同じクラスを複数回継承している場合などにその識別を行うことができます。
+
+```cpp
+struct B1 {};
+struct B2 {};
+
+struct D1 : B1 {};
+struct D2 : B1 {};
+
+int main() {
+  constexpr info r1 = bases_of(^^D1, access_context::current())[0];
+  constexpr info r2 = bases_of(^^D2, access_context::current())[0];
+
+  // 派生クラスが異なれば、異なるもの
+  static_assert(r1 != r2);
+
+  std::println("{} != {}", identifier_of(r1), identifier_of(r2));
+  std::println("{} != {}", display_string_of(r1), display_string_of(r2));
+}
+```
+
+GCC17（執筆時点での開発版）での出力例
+
+```
+B1 != B1
+D1: B1 != D2: B1
+```
+
+ここまで出てきた一部のメタ関数の中には、この直接の基底クラス関係を表現する映象に対してそれに合わせた動作をするものがあります。
+
+- `meta::is_base()`: `true`を返す
+- `meta::type_of()`: `(D, B)`の`B`の映象を返す
+- `meta::has_parent()`: `true`を返す
+- `meta::parent_of()`: `(D, B)`の`D`の映象を返す
+- `meta::is_public()`、`meta::is_protected()`、`meta::is_private()`: 継承時のアクセス指定を判定する
+- `meta::is_virtual()`: `(D, B)`の関係が仮想継承かどうかを判定する
+- `meta::is_accessible()`: 指定されたアクセス権で`(D, B)`の`B`へアクセス可能かを判定する
+- `meta::annotations_of()`: `(D, B)`の`B`に対して基底クラスリストで付与されたアノテーションを取得する
+
+後述するもの
+
+- `meta::offset_of()`: `(D, B)`の`D`の先頭からの`B`の配置オフセットを取得する
+- `meta::size_of()`、`meta::alignment_of()`、`meta::bit_size_of()`: `(D, B)`の`D`内での`B`のサイズやアライメントなどを取得する
+
+```cpp
+struct B1 {};
+struct B2 {};
+
+struct D1 : [[=0]] B1 {};
+struct D2 : private B1, virtual B2 {};
+
+int main() {
+  constexpr info r1 = bases_of(^^D1, access_context::current())[0];
+  constexpr info r2 = bases_of(^^D2, access_context::unchecked())[0];
+  constexpr info r3 = bases_of(^^D2, access_context::unchecked())[1];
+
+  static_assert(is_base(r1));
+  static_assert(type_of(r1) == ^^B1);
+
+  static_assert(has_parent(r1));
+  static_assert(parent_of(r1) == ^^D1);
+
+  static_assert(is_public(r1));
+  static_assert(is_private(r2));
+  static_assert(is_virtual(r3));
+
+  constexpr auto ac = access_context::current();
+
+  static_assert(is_accessible(r1, ac));
+  static_assert(is_accessible(r2, ac) == false);
+
+  static_assert(annotations_of(r1).size() == 1);
+}
+```
+
+## レイアウト情報のクエリ
+
+### オフセットのクエリ
+
+この関数は、クラスのサブオブジェクトに対してそのクラス内でのオフセット計算を行うものです。
 
 ```cpp{style=cppstddecl}
 namespace std::meta {
+  struct member_offset;
+
+  consteval member_offset offset_of(info r);
+}
+```
+
+`V`を、`meta::parent_of(r)`が表現する型の先頭から`r`が表現するものに関連付けられたサブオブジェクトまでのビット単位のオフセットの値とします。
+
+この関数は、`{V / CHAR_BIT, V % CHAR_BIT}`を返します。
+
+`CHAR_BIT`マクロは1バイトのビット数を表しますが、ほとんどの環境で8です。
+
+この関数は、`r`が次のものを表現していない場合エラーになります
+
+- 非静的メンバ変数
+- 無名ビットフィールド
+- 直接の基底クラス関係`(D, B)`: 次の両方を満たすもの
+    - `D`が抽象クラスではない
+    - `B`が仮想基底クラスではない
+
+戻り値の`member_offset`型は次のように定義されます
+
+```cpp{style=cppstddecl}
+struct member_offset {
+  ptrdiff_t bytes;
+  ptrdiff_t bits;
+  
+  constexpr ptrdiff_t total_bits() const {
+    return bytes * CHAR_BIT + bits;
+  }
+
+  auto operator<=>(const member_offset&) const = default;
+};
+```
+
+`bytes`はバイト単位のオフセット、`bits`は端数のビット数です。`.total_bits()`は上記の`V`の値を返します。
+
+```cpp
+struct S {
+  char a;
+  int b;
+};
+
+void print_offset(const member_offset& mo) {
+  std::println("{}.{} [byte] = {} [bit]", mo.bytes, mo.bits, mo.total_bits());
+}
+
+int main() {
+  print_offset(offset_of(^^S::a));
+  print_offset(offset_of(^^S::b));
+}
+```
+```
+0.0 [byte] = 0 [bit]
+4.0 [byte] = 32 [bit]
+```
+
+`bits`が0でない値を取るのは、ビットフィールドがメンバに含まれている場合です。
+
+```cpp
+struct S {
+  std::uint64_t a : 10;
+  std::uint64_t b :  8;
+  std::uint64_t c : 25;
+  std::uint64_t d : 21;
+};
+
+int main() {
+  print_offset(offset_of(^^S::a));
+  print_offset(offset_of(^^S::b));
+  print_offset(offset_of(^^S::c));
+  print_offset(offset_of(^^S::d));
+}
+```
+```
+0.0 [byte] = 0 [bit]
+1.2 [byte] = 10 [bit]
+2.2 [byte] = 18 [bit]
+5.3 [byte] = 43 [bit]
+```
+
+### サイズやアライメントのクエリ
+
+```cpp{style=cppstddecl}
+namespace std::meta {
+  consteval size_t size_of(info r);
+  consteval size_t alignment_of(info r);
+  consteval size_t bit_size_of(info r);
+}
+```
+
+> `meta::size_of(r)`
+
+`r`が型`T`の非静的メンバ変数かデータメンバ記述`(T, N, A, W, NUA, ANN)`を表現しているか、あるいは`meta::dealias(r)`が型`T`を表現する場合、`T`に応じて次のどちらかのものを返します
+
+- `T`が参照型ではない: `sizeof(T)`
+- `T`が参照型: `size_of(add_pointer(T))`
+
+それ以外の場合、`size_of(type_of(r))`を返します。
+
+この関数は次の条件のいずれかが満たされない場合にエラーになります
+
+- `meta::dealias(r)`が型、オブジェクト、値、非参照型の変数、ビットフィールドではない非静的メンバ変数、直接の基底クラス関係、データメンバ記述のいずれかを表現するものである
+- `meta::dealias(r)`が型を表現する場合、`meta::is_complete_type(r)`が`true`
+
+```cpp
+struct B { int n; };
+struct D : B { int m; };
+
+int main() {
+  static_assert(size_of(^^int) == sizeof(int));
+  static_assert(size_of(^^int&) == sizeof(int*));
+
+  double d;
+  static_assert(size_of(^^d) == sizeof(d));
+
+  constexpr info r = bases_of(^^D, access_context::current())[0];
+  static_assert(size_of(r) == sizeof(B));
+}
+```
+
+> `meta::alignment_of(r)`
+
+この関数は`r`に応じて次のものを返します
+
+- `meta::dealias(r)`が型`T`を表現している場合
+    - `T`が参照型: `meta::alignment_of(meta::add_pointer(r))`
+    - それ以外の型: `T`のアライメント要件
+- `meta::dealias(r)`が変数またはオブジェクトを表現している場合: その変数・オブジェクトのアライメント要件
+- `r`が直接の基底クラス関係を表現している場合: `meta::alignment_of(meta::type_of(r))`
+- `r`がクラス`C`の非静的メンバ変数`M`を表現している場合: `C`の完全オブジェクトにおける`M`に対応する直接メンバサブオブジェクトのアライメント
+- `r`がデータメンバ記述`(T, N, A, W, NUA, ANN)`を表現している場合:
+    - `A`が⊥でない: `A`
+    - そうではない場合: `meta::alignment_of(^^T)`
+
+この関数は次の条件のいずれかが満たされない場合にエラーになります
+
+- `meta::dealias(r)`が型、オブジェクト、非参照型の変数、ビットフィールドではない非静的メンバ変数、直接の基底クラス関係、データメンバ記述のいずれかを表現するものである
+- `meta::dealias(r)`が型を表現する場合、`meta::is_complete_type(r)`が`true`
+
+```cpp
+struct S {
+  char c;
+  double d;
+};
+
+alignas(16) char C;
+
+static_assert(alignment_of(^^char) == alignof(char));
+static_assert(alignment_of(^^S::d) == alignof(double));
+static_assert(alignment_of(^^C) == 16);
+```
+
+> `meta::bit_size_of(r)`
+
+この関数は`r`に応じて次のものを返します
+
+- `r`が名前の無いビットフィールド、または幅`W`を持つ非静的メンバ変数であるビットフィールドを表す場合: `W`
+- `r`がデータメンバ記述`(T, N, A, W, NUA, ANN)`を表現している場合で、 `W`が⊥でない場合: `W`
+- それ以外の場合: `CHAR_BIT * size_of(r)`
+
+この関数は次の条件のいずれかが満たされない場合にエラーになります
+
+- `meta::dealias(r)`が型、オブジェクト、値、非参照型の変数、非静的メンバ変数、名前の無いビットフィールド、直接の基底クラス関係、データメンバ記述のいずれかを表現するものである
+- `meta::dealias(r)`が型を表現する場合、`meta::is_complete_type(r)`が`true`
+
+この関数は、`meta::size_of()`（バイト単位）に対してビット単位のサイズを求めるものです。
+
+```cpp
+struct B { int n; };
+struct D : B { int m; };
+
+int main() {
+  static_assert(bit_size_of(^^int) == sizeof(int) * 8);
+  static_assert(bit_size_of(^^int&) == sizeof(int*) * 8);
+
+  double d;
+  static_assert(bit_size_of(^^d) == sizeof(d) * 8);
+
+  constexpr info r = bases_of(^^D, access_context::current())[0];
+  static_assert(bit_size_of(r) == sizeof(B) * 8);
 }
 ```
 
@@ -4978,6 +5238,14 @@ constexpr auto j = e<([:^^h:])>;  // OK
 # リフレクションを支援する言語機能
 
 ## expansion statement
+
+```cpp
+int main() {
+  template for (auto r : define_static_array(members_of(^^S, access_context::current()))) {
+    std::println("{}", display_string_of(r));
+  }
+}
+```
 
 ## `consteval`ブロック
 
