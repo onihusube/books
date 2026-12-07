@@ -2096,7 +2096,24 @@ static_assert(dealias(^^Y) == ^^int);
 
 他にエイリアスとして呼ばれることがあるもの（参照やポインタ、構造化束縛など）はこの関数の対象のエイリアスではありません。
 
-リフレクション機能においては型のそのエイリアスは区別されていますが、型を取り扱うメタ関数では利便性のために内部的に`meta::dealias()`をしたうえで処理するものがあります（しないものもあります）。
+リフレクション機能においては型とそのエイリアスは区別されていますが、型を取り扱うメタ関数では利便性のために内部的に`meta::dealias()`をしたうえで処理するものがあります（しないものもあります）。
+
+### インスタンス化のトリガー
+
+この章で紹介するメタ関数の中には、扱う映象が表現するクラスの完全性の影響を受けるセマンティクスを持つものがいくつかあります。そのような関数においては、`meta::dealias(r)`が到達可能な定義を持つクラステンプレートの特殊化を表現する映象`r`に対して、そのクラステンプレートの特殊化は暗黙的にインスタンス化されます。
+
+これは`meta::dealias(r)`を使用すると常に`r`が表現するクラステンプレートのインスタンス化が引き起こされるという意味ではなく、型の完全性が重要になるようなメタ関数においては、それがエイリアス経由であろうと、関連するテンプレートの特殊化のインスタンス化が発生するということです。
+
+```cpp
+template<class T>
+struct X {
+  T mem;
+};
+
+static_assert(size_of(^^X<int>) == sizeof(int));  // X<int>はインスタンス化される
+```
+
+このことは`meta::dealias()`とは直接関係ないのですが、そのようなメタ関数ではおそらくほぼ確実に`meta::dealias()`が使用されることになるので、ここで言及しておきます。
 
 ## 映象に対するクエリ
 
@@ -5747,7 +5764,7 @@ namespace std::meta {
 
 最後の条件は少しややこしいですが、1回の呼び出しにおいて注入しようとしているメンバ変数の名前に重複が無いこと（ただし`_`名は何回でも使える）を言っています。
 
-この関数は定数式における副作用として`C`の定義を完成させます。より正確には、その呼び出しにおいて次のような特性を持つ注入宣言（injected declaration）`D`を生成します
+この関数は定数式における副作用として`C`の定義を完成させます。より正確には、その呼び出しにおいて次のような特性を持つ注入された宣言（injected declaration）`D`を生成します
 
 - `D`のターゲットスコープは`C`と同じ
 - `D`の宣言位置（locus）は現在評価中のコア定数式の直後
@@ -5794,6 +5811,168 @@ int main() {
 ```
 
 任意の場所から呼び出せるようにすると、定義が完成されるタイミングとテンプレートのインスタンス化やSFINAE判定、他の定数式評価やメタ関数の判定タイミングなどと複雑に干渉するため、ある程度評価タイミングが自明かつ規定されている`consteval`ブロック内からの生成のみが許可されています。
+
+### 宣言の注入場所、スコープ
+
+`meta::define_aggregate()`の評価によって注入された宣言（injected declaration）は、その呼び出しを行っている定数式の直後に注入されます。`meta::define_aggregate()`は`consteval`ブロックからしか呼び出せないため、注入された宣言はその呼び出しを行っている`consteval`ブロックの直後に注入されます。
+
+この注入とは、その位置に対応する宣言が記述されているような状態になることで、`meta::define_aggregate()`が生成するクラス定義は注入位置より後ろで参照することができるようになります。
+
+```cpp
+struct S;
+
+consteval {
+  define_aggregate(^^S, { data_member_spec(^^int, { .name = "m" }) }); // ok
+
+  S s{};  // ng、まだ定義は到達可能ではない
+}
+
+S s{ .m = 10 }; // ok、定義が到達可能
+```
+
+ただし、注入された宣言の属するスコープは`meta::define_aggregate()`が呼ばれた場所ではなく、元のクラス宣言と同じになります。
+
+```cpp
+struct S;
+
+namespace NS {
+  consteval {
+    define_aggregate(^^S, { data_member_spec(^^int, { .name = "m" }) }); // ok
+  }
+}
+
+S s{ .m = 10 }; // ok、NS::Sではない
+```
+
+クラスにネストしたクラスの定義においては、外側クラスの直接のメンバとして参照する場合には名前空間の場合と同じ注入位置を基準として定義を参照します。一方で、外側のクラスのメンバ関数内からはそうではなく、クラスのメンバ関数はそのクラスの定義完了位置を基準としてクラスメンバの定義を参照します。
+
+```cpp
+struct S {
+  // 生成対象
+  struct N;
+
+  // メンバ関数からの使用
+  void f() {
+    N n{ .m = 10 }; // ok
+  }
+  N g();  // ok
+
+  // 直接のメンバとしての使用
+  N n{};  // ng、Nは不完全型
+  static constexpr std::size_t size = sizeof(N);  // ng、Nは不完全型
+    
+  consteval {
+    define_aggregate(^^S::N, { data_member_spec(^^int, { .name = "m" }) }); // ok
+  }
+
+  N n{};  // ok、定義済
+};
+```
+
+名前空間スコープは対象外ですが、クラスや関数スコープに関しては生成対象と生成する`consteval`ブロックは同じスコープに属している必要があります。
+
+```cpp
+struct S {
+  // 生成対象
+  struct N;
+    
+  consteval {
+    define_aggregate(^^S::N, { data_member_spec(^^int, { .name = "m" }) }); // ok
+  }
+};
+
+consteval {
+  // 上のconstevalブロックが無いとして
+  define_aggregate(^^S::N, { data_member_spec(^^int, { .name = "m" }) }); // ng、異なるクラススコープ
+}
+
+struct S2;
+
+void f() {
+  consteval {
+    // 上のconstevalブロックが無いとして
+    define_aggregate(^^S2, { data_member_spec(^^int, { .name = "m" }) }); // ng、異なる関数スコープ
+  }
+
+  // ローカルクラス
+  struct S3;
+
+  consteval {
+    define_aggregate(^^S3, { data_member_spec(^^int, { .name = "m" }) }); // ok
+  }
+}
+```
+
+あるクラス内からそれより外部のクラス定義を生成することもできません。
+
+```cpp
+struct S1;
+
+struct S2 {
+  consteval {
+    define_aggregate(^^S::N, { data_member_spec(^^int, { .name = "m" }) }); // ng
+  }
+};
+```
+
+同じクラススコープにあり対象がまだ不完全型であっても、対象クラスの定義内からそのクラス定義を生成することはできません。
+
+```cpp
+struct S {
+  consteval {
+    define_aggregate(^^S, { data_member_spec(^^int, { .name = "m" }) }); // ng
+  }
+};
+```
+
+TODO: 規格書のコーナーケース
+
+```cpp
+template <std::meta::info R> consteval void tfn1() {
+  std::meta::define_aggregate(R, {});
+}
+
+struct S2;
+consteval { tfn1<^^S2>(); }  // OK
+
+template <std::meta::info R> consteval void tfn2() {
+  consteval { std::meta::define_aggregate(R, {}); }
+}
+
+struct S3;
+consteval { tfn2<^^S3>(); }
+  // error: function parameter scope of tfn2<^^S3> intervenes between the declaration of S3
+  // and the consteval block that produces the injected declaration
+
+template <typename> struct TCls {
+  struct S4;
+  static void sfn() requires ([] {
+    consteval { std::meta::define_aggregate(^^S4, {}); }
+    return true;
+  }()) { }
+};
+
+consteval { TCls<void>::sfn(); }
+  // error: TCls<void>::S4 is not enclosed by requires-clause lambda
+
+struct S5;
+struct Cls {
+  consteval { std::meta::define_aggregate(^^S5, {}); }
+    // error: S5 is not enclosed by class Cls
+};
+
+struct S6;
+consteval { // #1
+  struct S7; // local class
+  std::meta::define_aggregate(^^S7, {});
+      // error: consteval block #1 doesn't enclose itself, but encloses S7
+  consteval { // #2
+    std::meta::define_aggregate(^^S6, {});
+      // error: consteval block #1 encloses consteval block #2 but not S6
+    std::meta::define_aggregate(^^S7, {});  // OK, consteval block #1 encloses both #2 and S7
+  }
+}
+```
 
 ### 重複呼び出し
 
@@ -5889,13 +6068,48 @@ static_assert(is_trivially_destructible_type(^^U));
 
 ### クラステンプレート
 
-> [Note 4: C can be a class template specialization for which there is a reachable definition of the class template. In this case, the injected declaration is an explicit specialization. — end note]
+`meta::define_aggregate()`はインスタンス化前のクラステンプレートに対して定義の生成を行うことができ、この場合注入された宣言はそのクラステンプレートをプライマリテンプレートとした明示的特殊化になります。
 
-> Remarks: If C is a specialization of a templated class and it has not been instantiated, C is treated as an explicit specialization.
+```cpp
+template<typename T>
+struct S {
+  T t;
+};
 
-> During the implicit instantiation of any construct that resulted from the evaluation of an expression as a core constant expression, the instantiation context contains each point in the evaluation context ([expr.const]).
+consteval {
+  // 特殊化S<int>の定義を生成する
+  define_aggregate(^^S<int>, { data_member_spec(^^int, { .name = "m" }) });
+}
+/*
+次のような宣言が注入される
+template<>
+struct S<int> {
+  int m;
+};
+*/
 
-[ Note 1: Implicit instantiations can result from invocations of library functions ([meta.reflection]). The evaluation context can include synthesized points associated with injected declarations produced by std::meta::define_aggregate ([meta.reflection.define.aggregate]). — end note ]
+int main() {
+  S<int> s{ .m = 10 };
+  s.m = 0;  // ok
+  s.t = 0:  // ng、プライマリテンプレートにしかない
+}
+```
+
+この時、`meta::define_aggregate()`の呼び出し時にそのテンプレートの特殊化がインスタンス化済みであるとコンパイルエラーになります。これは、既に定義されているクラスの定義を生成しようとするためです。
+
+```cpp
+template<typename T>
+struct S {
+  T t;
+};
+
+// S<int>のインスタンス化が発生する
+constexpr std::size_t N = sizeof(S<int>);
+
+consteval {
+  define_aggregate(^^S<int>, { data_member_spec(^^int, { .name = "m" }) }); // ng
+}
+```
 
 ## memo
 
