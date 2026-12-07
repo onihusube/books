@@ -5499,15 +5499,466 @@ constexpr auto j = e<([:^^h:])>;  // OK
 
 # リフレクションを支援する言語機能
 
-## 展開文 expansion statement
+この章では、静的リフレクション機能と非常に関連するC++26で追加された2つの言語機能について紹介します。
+
+## 展開文 - `template for`
+
+展開文（expansion statement）は、コンパイル時にイテレーション可能なものに対して、その要素ごとに文を繰り返し生成する機能です。通常の`for`文はコンパイル時でも実行時でも`range`の各要素に対して文の実行を繰り返しますが、展開文は文の生成を繰り返します。
+
+展開文は範囲`for`文とほとんど同じ構文です。ただし、`for`ではなく`template for`を使用します。
 
 ```cpp
+template for (auto elem : std::make_tuple(0, 'a', 3.14)) {
+  std::println("{}", elem);
+}
+```
+
+構文定義は次のようになっています
+
+```
+template for (init-statement(opt) for-range-declaration : expansion-initializer) compound-statement
+```
+
+この構文定義自体は`template for`と`expansion-initializer`でできることを除けば範囲`for`文と同じです。
+
+例えば初期化文（`init-statement`）を持つことができます。
+
+```cpp
+template for (auto tup = std::make_tuple(0, 'a', 3.14); auto elem : tup) {
+  std::println("{}", elem);
+}
+```
+
+ただし、この初期化文は展開対象ではなく、コンパイル時かつ展開前に一度だけ評価されます。
+
+展開文はどこに書かれていても必ずコンパイル時に実行（展開）されます。一方、展開文の展開ではその本体内の文は実行（評価）されず、単に文としてその場所に順番に展開されます。展開後の文は、定数式の評価中あるいは実行時にそこに実行が到達した際に初めて実行されます。
+
+上記の例は次のように各イテレーションをべた書きしたのと概ね等価になります
+
+```cpp
+auto tup = std::make_tuple(0, 'a', 3.14);
+{
+  auto elem = std::get<0>(tup);
+  std::println("{}", elem);
+}
+{
+  auto elem = std::get<1>(tup);
+  std::println("{}", elem);
+}
+{
+  auto elem = std::get<2>(tup);
+  std::println("{}", elem);
+}
+```
+
+展開文はイテレーション対象の`expansion-initializer`の種類によって3つのタイプに分類され、それぞれ動作が異なります。
+
+### リストの展開
+
+`expansion-initializer`が波かっこリスト`{ ... }`である場合、列挙展開文（enumerating expansion statement）と呼ばれます。
+
+```cpp
+template for (auto elem : {0, 'a', 3.14}) {
+  ...
+}
+```
+
+イテレーション対象のものは初期化子リストと同じ形のリストですが、これは`std::initializer_list`にはならず、各要素はそれぞれ異なる型を持つことができます。
+
+列挙展開文は波かっこのリストの各要素に対して次のように展開されます
+
+```cpp
+{
+  init-statement
+  S_0
+  ...
+  S_N-1
+}
+```
+
+`N`は波かっこリストの要素数で、各`S_i`は波かっこリストの`i`番目の要素`E_i`に対して次のような文です
+
+```cpp
+{
+  for-range-declaration = E_i ;
+  compound-statement
+}
+```
+
+`for-range-declaration`は展開文の`:`の左側のループ変数の宣言で、`compound-statement`は展開文の本体の文です。
+
+例えば次の展開文は
+
+```cpp
+template for (auto elem : {0, 'a', 3.14}) {
+  std::println("{}", elem);
+}
+```
+
+次のようなコードとして展開されます
+
+```cpp
+{
+  // init-statement があればここに配置
+
+  {
+    auto elem = 0;
+    std::println("{}", elem);
+  }
+  {
+    auto elem = 'a';
+    std::println("{}", elem);
+  }
+  {
+    auto elem = 3.14;
+    std::println("{}", elem);
+  }
+}
+```
+
+この場合のイテレーション対象の波かっこリストは別の何かに評価されるのではなく、その各要素に対して直接的に上記のような文の展開を行います。
+
+一方でリストの各要素には任意の式（これは定数式である必要もない）を指定できるためかなり柔軟です。例えばパラメータパックの展開によってリストを作成することができます。
+
+```cpp
+template <typename... Ts>
+void print_all(Ts... elems) {
+  template for (auto elem : {elems...}) {
+    std::println("{}", elem);
+  }
+}
+```
+
+この場合、パック`elems`の各要素に対して先ほどのように展開文の生成が行われます。
+
+列挙展開文においては実際のイテレーションは発生せず、イテレーション対象の波かっこリストは構文的なリストでしかありません（リストの取得のために何かしらの式の評価を必要としない）。リストの各要素やループ変数の初期化、あるいは展開文本体まで、定数式で実行されたり実行可能であることは要求されません。
+
+### `range`の展開
+
+`expansion-initializer`が何らかの式であり、それが`range`である場合、反復展開文（iterating expansion statement）と呼ばれます。
+
+この`expansion-initializer`が`range`であるというのは厳密には正しくないのですが、範囲`for`文でイテレーション可能なものであれば反復展開文として処理されます。
+
+列挙展開文は`range`の各要素に対して次のように展開されます
+
+```cpp
+{
+  init-statement
+  constexpr(opt) decltype(auto) range = (expansion-initializer);
+  constexpr(opt) auto begin = begin-expr;
+
+  S_0
+  ...
+  S_N-1
+}
+```
+
+`N`は`range`の要素数で、各`S_i`は`i`番目の要素に対して次のような文です
+
+```cpp
+{
+  constexpr(opt) auto iter = begin + decltype(begin - begin){i};
+  for-range-declaration = *iter;
+  compound-statement
+}
+```
+
+`range`の要素数`N`はコンパイル時に求められる必要があり、`i`の値も定数（prvalue）です。
+
+`constexpr(opt)`は説明のための独自構文で、ループ変数の宣言（`for-range-declaration`）において`constexpr`が指定されている場合に`constexpr`が付加されることを表しています。
+
+例えば次の展開文は
+
+```cpp
+template for (constexpr auto elem : std::array{1, 2, 3}) {
+  std::println("{}", elem);
+}
+```
+
+次のようなコードとして展開されます
+
+```cpp
+{
+  // init-statement があればここに配置
+  constexpr decltype(auto) range = (std::array{1, 2, 3});
+  constexpr auto begin = range.begin();
+
+  {
+    constexpr auto iter = begin + std​::​ptrdiff_t{0};
+    constexpr auto elem = *iter;
+    std::println("{}", elem);
+  }
+  {
+    constexpr auto iter = begin + std​::​ptrdiff_t{1};
+    constexpr auto elem = *iter;
+    std::println("{}", elem);
+  }
+  {
+    constexpr auto iter = begin + std​::​ptrdiff_t{2};
+    constexpr auto elem = *iter;
+    std::println("{}", elem);
+  }
+}
+```
+
+反復展開文においては任意の`range`の各要素についての文の生成を行えます。
+
+少しわかりづらいですが、ループ変数の宣言に`constexpr`が指定されていなくても、展開対象の`range`そのもの及びそのイテレータの取得（とサイズ計算）はコンパイル時に評価可能である必要があります。一方、イテレータからの各要素の取得は定数式で実行できる必要はありません。
+
+反復展開文においては反復対象の`range`のサイズがコンパイル時に確定しなければならないため、基本的にはループ変数の宣言に`constexpr`を付加するのがデフォルトです。
+
+付加する必要がない、あるいは外す必要があるのは、コンパイル時にサイズが確定するものの実行時にしかイテレーションできないような`range`を展開しようとする場合です。
+
+これは、実行時に取得できる`std::array`が該当します。
+
+```cpp
+auto f() -> std::array<int, 3> {
+  return {1, 2, 3};
+}
+
 int main() {
-  template for (auto r : define_static_array(members_of(^^S, access_context::current()))) {
+  // constexprを付加するとコンパイルエラーになる
+  template for (auto elem : f()) {  // ok
+    std::println("{}", elem);
+  }
+}
+```
+
+`constexpr`を外す必要があるのはこのようなコーナーケースにおいてのみなので、基本的には付加するのをデフォルトにしましょう。
+
+### コンパイル時`std::vector`使用時の注意
+
+反復展開文は静的リフレクション機能と相性が良く、特に`std::vector<std::meta::info>`を返すようなメタ関数に対して使用することができます。
+
+ただし、展開文による展開そのものはコンパイル時に行われるものの、展開後の文はそれとは別のタイミングの実行時に実行される（可能性がある）ため、コンパイル時の`std::vector`を実行時に持ち越すことができない問題が発生します。
+
+```cpp
+using std::meta;
+
+struct S {
+  int n;
+  void f();
+};
+
+int main() {
+  // members_of()の結果
+  template for (auto r : members_of(^^S, access_context::current())) {  // ng
     std::println("{}", display_string_of(r));
   }
 }
 ```
+
+先ほど見たように反復展開文（というか展開文すべて）は範囲`for`と同様の言語組み込みマクロのような糖衣構文であり、通常の式と文によるコードに展開されます。そのため、コンパイル時`std::vector`を実行時変数で初期化しようとする一文が展開されます。
+
+```cpp
+{
+  // コンパイル時`std::vector`でrangeを初期化できない
+  decltype(auto) range = (members_of(^^S, access_context::current()));  // ng
+  auto begin = range.begin();
+
+  ...
+}
+```
+
+ループ変数の宣言に`constexpr`を追加しても、結局`range`変数の行で`std::vector`が解放される必要があるため問題は解決しません。
+
+```cpp
+{
+  // rangeは定数式内で解放される必要がある
+  constexpr decltype(auto) range = (members_of(^^S, access_context::current()));  // ng
+
+  ...
+}
+```
+
+これはC++のコンパイル時実行がコンパイル時に割り当てたメモリを実行時に持ち越す方法を提供していないことが原因です。この解決は模索されているもののC++26には間に合わないため、`<meta>`にある`std::define_static_array()`（あるいは`std::define_static_string()`）が当座の回避策として使用できます。
+
+```cpp
+using std::meta;
+
+struct S {
+  int n;
+  void f();
+};
+
+int main() {
+  template for (constexpr auto r : std::define_static_array(members_of(^^S, access_context::current()))) {  // ok
+    std::println("{}", display_string_of(r));
+  }
+}
+```
+
+この例の場合、イテレーションの各要素はコンパイル時専用の`std::meta::info`であるため、ループ変数の宣言には`constexpr`も必要です。
+
+```
+S::n
+void S::f()
+constexpr S::S()
+constexpr S::S(const S&)
+constexpr S& S::operator=(const S&)
+constexpr S::S(S&&)
+constexpr S& S::operator=(S&&)
+constexpr S::~S()
+```
+
+C++26からは実は他のコンテナも定数式で使用できるようになっていますが、展開文で使用する場合は同様の対策が必要です。
+
+### 構造化束縛可能なものの展開
+
+列挙展開文でも反復展開文でもないものは分解展開文（destructuring expansion statement）として処理されます。
+
+分解展開文は`expansion-initializer`を構造化束縛によって分解します。
+
+次のように展開されます
+
+```cpp
+{
+  init-statement
+  constexpr(opt) auto&& [u_0, u_1, ..., u_N-1] = expansion-initializer;
+  
+  S_0
+  ...
+  S_N-1
+}
+```
+
+`N`は構造化束縛の数で、各`S_i`はその`i`番目の束縛`u_i`に対して次のような文です
+
+```cpp
+{
+  for-range-declaration = vi;
+  compound-statement
+}
+```
+
+`vi`は`u_i`に対して次のどちらかです
+
+- `expansion-initializer`が左辺値である場合: `u_i`
+- そうでない場合: `static_cast<decltype(u_i)&&>(u_i)`
+
+`constexpr(opt)`は反復展開文と同様にループ変数の宣言（`for-range-declaration`）において`constexpr`が指定されている場合に`constexpr`が付加されることを表しています。
+
+`constexpr`構造化束縛はC++26の機能ですが、ここでは単に構造化束縛宣言で`constexpr`指定できるようになっただけだと考えて問題ないはずです。
+
+例えば次の展開文は
+
+```cpp
+struct S {
+  int i;
+  short s;
+  signed char c;
+};
+
+int main() {
+  S s{ .i = 32, .s = 16, .c = 8};
+
+  template for (auto x : s) {
+    std::println("{}", x);
+  }
+}
+```
+
+次のようなコードとして展開されます（展開文に対応する部分だけを示します）
+
+```cpp
+{
+  // init-statement があればここに配置
+  auto&& [u_0, u_1, u_2] = s;
+
+  {
+    auto x = u_0;
+    std::println("{}", x);
+  }
+  {
+    auto x = u_1;
+    std::println("{}", x);
+  }
+  {
+    auto x = u_2;
+    std::println("{}", x);
+  }
+}
+```
+
+他の2つの展開文の形式にマッチせず、`expansion-initializer`が構造化束縛可能ではない場合、コンパイルエラーになります。
+
+分解展開文においては、ループ変数の宣言に`constexpr`が指定されていなければ、構造化束縛で分解する対象やその要素、展開文本体まで、定数式で実行されたり実行可能であることは要求されません。構造化束縛による分解の数はその対象がコンパイル時に利用可能かどうかとは関係なく、その型から決定できるためです。
+
+ループ変数の宣言に`constexpr`が指定されている場合は構造化束縛で分解する対象と各値の取得はコンパイル時に実行可能である必要がありますが、その場合でも展開文本体が定数式で実行されるわけではありません。
+
+3つの展開文の形式全てにおいて展開文の展開のためのイテレーションそのものはコンパイル時に実行できる必要があるものの、展開される文そのものは展開時（コンパイル時）に実行可能である必要はありません。
+
+展開文のこの性質によって、コンパイル時にしか使用できないもの（コンパイル時専用の値など）を実行時の文脈に移行することができ、展開文はコンパイル時世界と実行時世界の丁度狭間に位置しています。
+
+### `break`/`continue`
+
+展開文は通常の`for`文にならって`break`/`continue`ラベルをサポートしています。これは展開文のループの意味においてループ脱出と中断を行うものですが、展開文のループが特殊なことによって少し理解が難しい部分があります。
+
+展開文における`break`/`continue`ラベルはそれぞれ展開後のコードに対して作用します。`break`は最後の展開の直後にジャンプし、`continue`は次の展開（ある場合）の先頭にジャンプします。
+
+```cpp
+int main() {
+  template for (auto v : {1,2,3,4,5,6,7,8,9}) {
+    if (v % 2 == 0) continue;
+    std::println("v: {} ", v);
+    if (v % 5 == 0) break;
+  }
+}
+```
+```
+v: 1 
+v: 3 
+v: 5 
+```
+
+少しイメージしづらいですが、`template for`内の`break`/`continue`は展開を行うループをスキップするのではなく、展開後の各展開要素（各ケースで`S_i`と呼ばれていた文単位）の前後に対してジャンプするものです。`break`は最後の展開の直後にジャンプし、`continue`は次の展開（あれば）の開始位置にジャンプします。
+
+`goto`を使って無理やり書くと上記のコードは次のような展開結果を生成します
+
+```cpp
+{
+  {
+    if (1 % 2 == 0) goto expansion_1;
+    std::println("v: {} ", 1);
+    if (1 % 5 == 0) goto template_for_end;
+  }
+expansion_1:
+  {
+    if (2 % 2 == 0) goto expansion_2;
+    std::println("v: {} ", 2);
+    if (2 % 5 == 0) goto template_for_end;
+  }
+expansion_2:
+  {
+    if (3 % 2 == 0) goto expansion_3;
+    std::println("v: {} ", 3);
+    if (3 % 5 == 0) goto template_for_end;
+  }
+expansion_3:
+  {
+    if (4 % 2 == 0) goto expansion_4;
+    std::println("v: {} ", 4);
+    if (4 % 5 == 0) goto template_for_end;
+  }
+expansion_4:
+  {
+    if (5 % 2 == 0) goto expansion_5;
+    std::println("v: {} ", 5);
+    if (5 % 5 == 0) goto template_for_end;
+  }
+
+expansion_5:
+  // 以下略
+  {
+    ...
+  }
+  ...
+
+template_for_end:
+}
+```
+
+ラベルの扱いは3つの展開文の形式全てで同じです。
 
 ## `consteval`ブロック
 
