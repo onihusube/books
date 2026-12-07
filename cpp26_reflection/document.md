@@ -5499,7 +5499,7 @@ constexpr auto j = e<([:^^h:])>;  // OK
 
 # リフレクションを支援する言語機能
 
-## expansion statement
+## 展開文 expansion statement
 
 ```cpp
 int main() {
@@ -5511,11 +5511,160 @@ int main() {
 
 ## `consteval`ブロック
 
-> Hence this proposal also introduces constraints on constant evaluation as follows…
+`consteval`ブロックは任意の場所で定数式の評価をトリガーできるようにする機能です。
 
-First, consteval blocks (from [P3289R1]) have the property that their evaluation must occur and must succeed in a valid C++ program. We require that a programmer can count on those evaluations occurring exactly once and completing at translation time.
+```cpp
+consteval {
+  auto r = ^^int; // ok
+}
+```
 
-Second, we sequence consteval blocks within the lexical order. Specifically, we require that the evaluation of a non-dependent consteval block occurs before the implementation checks the validity of source constructs lexically following them.
+これは`static_assert`とラムダ式による次のようなコードの糖衣構文であり、`static_assert`が置ける場所であれば`consteval`ブロックも置くことができます。
+
+```cpp
+// これは
+consteval {
+  ...
+}
+
+// こう書いたかのように評価される
+static_assert(
+  (
+    []() -> void consteval {
+      ...
+    }(),
+    true
+  )
+);
+```
+
+`consteval`ブロックの評価は`static_assert`同様にコンパイルが及んだタイミングで評価されます。これは定数式の評価がそこに到達するタイミングとは異なります。
+
+```cpp
+consteval {
+  ... // (1)
+}
+
+struct S {
+  consteval {
+    ... // (2)
+  }
+};
+
+void f() {
+  consteval {
+    ... // (3)
+  }
+}
+
+consteval void g() {
+  consteval {
+    ... // (4)
+  }
+}
+
+consteval {
+  ... // (5)
+}
+
+int main() {
+  g();
+}
+```
+
+この例において、各`consteval`ブロックは個別かつ順番に評価され、その数字の順番で1度だけ評価されます。例えば、`g()`の内部の(4)が(5)の後に評価されたり、2回評価されたりすることはありません。
+
+C++26では、テンプレート内部の`static_assert(false)`の評価がテンプレートのインスタンス化のタイミングまで遅延されるようになっているため、`consteval`ブロックも同様にテンプレート内部ではそのテンプレートがインスタンス化されるまでは何の効果も及ぼしません。
+
+```cpp
+template<typename T>
+struct S {
+  consteval {
+    // printlnは定数式で実行できないが、ここではまだエラーにならない
+    std::println("{}", "output");
+  }
+};
+
+constexpr std::size_t N = sizeof(S<int>); // ng、constevalブロック内でエラー
+```
+
+`if constexpr`はテンプレートのインスタンス化抑制であるため、分岐がインスタンス化されなければ`consteval`ブロックも評価されません。
+
+```cpp
+template<typename T>
+void f() {
+  if constexpr (is_same_type(^^T, ^^int)) {
+    consteval {
+      std::println("{}", "output");
+    }
+  }
+}
+
+int main() {
+  f<double>();  // ok、constevalブロックはインスタンス化されない
+}
+```
+
+ただし、`if consteval`の分岐についてはどちらにあっても必ず評価されます。これはインスタンス化待ちによる留保が無いためです。
+
+```cpp
+void f() {
+  if consteval {
+    consteval {
+      std::println("{}", "output"); // ng
+    }
+  }
+}
+
+void g() {
+  if not consteval {
+    consteval {
+      std::println("{}", "output"); // ng
+    }
+  }
+}
+```
+
+`consteval`ブロック内部は`costeval`ラムダ式の内部であるため、`consteval`関数内部と同等です。その内部は必ず定数式となり、ブロックの実行は必ず定数式の一連の評価の中に位置づけられます。
+
+```cpp
+consteval {
+  auto r = ^^::;  // ok
+  auto vec = members_of(r, access_context::current()); // ok
+}
+
+constexpr void f() {
+  // constexprが必要
+  constexpr auto r = ^^::;  // ok
+
+  // コンパイル時vectorを実行時文脈に残せない
+  constexpr auto vec = members_of(r, access_context::current()); // ng
+}
+```
+
+`consteval`ブロック内部はラムダ式の内部でにあることにより、関数ローカルスコープでできないことは`consteval`ブロック内でもできません。
+
+```cpp
+consteval {
+  // 関数宣言はできる
+  void f();     // ok
+
+  // ローカルクラス宣言もできる
+  struct S {};  // ok
+
+  // クラステンプレートは宣言できない
+  template<typename T>
+  struct U{};   // ng
+
+  // コンセプトも宣言できない
+  template<typename T>
+  concept C = true; // ng
+}
+```
+
+`consteval`ブロックから値を返すことはできないため、`consteval`ブロックを使用する意味があるのは何か副作用を伴う定数式を実行する場合です。しかし、C++の定数式の評価は副作用を伴わないものであるため既存の定数式でできる範囲のことは、`consteval`ブロックを使用して行う意味はありません。
+
+したがって、`consteval`ブロックはほとんど次章の`meta::define_aggregate()`のための機能です。
 
 # `define_aggregate`
 
@@ -5860,7 +6009,7 @@ struct S {
   // 直接のメンバとしての使用
   N n{};  // ng、Nは不完全型
   static constexpr std::size_t size = sizeof(N);  // ng、Nは不完全型
-    
+
   consteval {
     define_aggregate(^^S::N, { data_member_spec(^^int, { .name = "m" }) }); // ok
   }
