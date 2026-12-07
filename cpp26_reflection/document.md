@@ -2178,8 +2178,11 @@ void example() {
 
 - `r`がアノテーションを表現している場合: そのアノテーションの値
 - `r`の表現しているものの型が配列型である場合: `r`が表現する配列を静的ストレージに配置したもの
+    - `meta::reflect_constant_array()`による処理と等価な結果
 - `r`の表現しているものの型が関数型である場合: その関数
+    - `meta::reflect_function()`による処理と等価な結果
 - `r`が何らかの定数値（オブジェクト）: その定数値（オブジェクト）の値
+    - `meta::reflect_constant()`による処理と等価な結果
 
 この関数は`r`が上記いずれのものにも該当しない場合にエラーになります。
 
@@ -4397,7 +4400,7 @@ namespace std::meta {
 
 この関数は次の条件のいずれかが満たされない場合にエラーになります
 
-- `meta::dealias(r)`が型、オブジェクト、値、非参照型の変数、ビットフィールドではない非静的メンバ変数、直接の基底クラス関係、データメンバ記述のいずれかを表現するものである
+- `meta::dealias(r)`が型、オブジェクト、値、非参照型の変数、ビットフィールドではない非静的メンバ変数、直接の基底クラス関係、データメンバ記述（`W`は空）のいずれかを表現するものである
 - `meta::dealias(r)`が型を表現する場合、`meta::is_complete_type(r)`が`true`
 
 ```cpp
@@ -4427,12 +4430,12 @@ int main() {
 - `r`が直接の基底クラス関係を表現している場合: `meta::alignment_of(meta::type_of(r))`
 - `r`がクラス`C`の非静的メンバ変数`M`を表現している場合: `C`の完全オブジェクトにおける`M`に対応する直接メンバサブオブジェクトのアライメント
 - `r`がデータメンバ記述`(T, N, A, W, NUA, ANN)`を表現している場合:
-    - `A`が⊥でない: `A`
+    - `A`が空でない: `A`
     - そうではない場合: `meta::alignment_of(^^T)`
 
 この関数は次の条件のいずれかが満たされない場合にエラーになります
 
-- `meta::dealias(r)`が型、オブジェクト、非参照型の変数、ビットフィールドではない非静的メンバ変数、直接の基底クラス関係、データメンバ記述のいずれかを表現するものである
+- `meta::dealias(r)`が型、オブジェクト、非参照型の変数、ビットフィールドではない非静的メンバ変数、直接の基底クラス関係、データメンバ記述（`W`は空）のいずれかを表現するものである
 - `meta::dealias(r)`が型を表現する場合、`meta::is_complete_type(r)`が`true`
 
 ```cpp
@@ -4453,7 +4456,7 @@ static_assert(alignment_of(^^C) == 16);
 この関数は`r`に応じて次のものを返します
 
 - `r`が名前の無いビットフィールド、または幅`W`を持つ非静的メンバ変数であるビットフィールドを表す場合: `W`
-- `r`がデータメンバ記述`(T, N, A, W, NUA, ANN)`を表現している場合で、 `W`が⊥でない場合: `W`
+- `r`がデータメンバ記述`(T, N, A, W, NUA, ANN)`を表現している場合で、 `W`が空でない場合: `W`
 - それ以外の場合: `CHAR_BIT * size_of(r)`
 
 この関数は次の条件のいずれかが満たされない場合にエラーになります
@@ -5441,14 +5444,6 @@ constexpr auto r4 = substitute(^^fn, {constant_of(^^N)});     // ng
 
 この節では映象の保持と表現を使い分けていますが、本書の他の部分では映象は常に他の何かを表現するものとして扱います。
 
-## memo
-
-[Note 2: Many of the functions specified in namespace std::meta have semantics that can be affected by the completeness of class types represented by reflection values. For such functions, for any reflection r such that dealias(r) represents a specialization of a templated class with a reachable definition, the specialization is implicitly instantiated ([temp.inst]).
-
-
-Let F denote a standard library function or function template. Unless F is designated an addressable function, it is unspecified if or how a reflection value designating the associated entity can be formed. For any value p of type meta::info that represents a reflection of a parameter of F, it is unspecified if has_identifier(p) returns true or false, and if meta::has_identifier(p) is true, then the ntmbs produced by meta::identifier_of(p) and meta::u8identifier_of(p) is unspecified.
-[Note 3: For example, it is possible that std::meta::members_of will not return reflections of standard library functions that an implementation handles through an extra-linguistic mechanism. — end note]
-
 # `[: r :]` - スプライス式
 
 [ 注1: トークン `[:` および `:]` は、ダイグラフ（二文字表記）から構成することはできない。 — 注釈終わり ]
@@ -5507,6 +5502,86 @@ Second, we sequence consteval blocks within the lexical order. Specifically, we 
 
 # `define_aggregate`
 
+C++26の静的リフレクション機能においてコード生成のための主要な機能はスプライス式です。C++26ではクエリ方法の整備がメインでコード生成側の機能の整備はC++29以降で本格化する予定ですが、C++26で利用可能なコード生成機能のもう一つがライブラリ関数である`meta::define_aggregate()`です。
+
+`meta::define_aggregate()`は定義を持たない（まだ不完全型な）クラス型（共用体・構造体を含む）の定義を完成させる関数です。前章の`consteval`ブロックと組み合わせると、ほぼ任意の場所でクラス型の定義を生成することができます。
+
+ただし、名前が示すようにクラスとして生成できるのは集成体型のみです。定義に注入できるのは`public`な非静的メンバ変数のみで、メンバ関数など他のものは注入できません。
+
+```cpp
+union U;
+
+consteval {
+  define_aggregate(^^U, {
+    data_member_spec(^^int),
+    data_member_spec(^^char),
+    data_member_spec(^^double),
+  });
+}
+
+// Uは次のように定義されたのと等価になる
+// union U {
+//   int _0;
+//   char _1;
+//   double _2;
+// };
+
+template<typename T>
+struct S;
+
+consteval {
+  define_aggregate(^^S<int>, {
+    data_member_spec(^^int, {.name="i", .alignment=64}),
+    data_member_spec(^^int, {.name=u8"こんにち"}),
+  });
+}
+
+// S<int>は次のように定義されたのと等価になる
+// template<>
+// struct S<int> {
+//   alignas(64) int i;
+//               int こんにち;
+// };
+```
+
+以下、この章では4章と同様に`std::meta`以下のメタ関数等に対して`std::`を省略して`meta::`から始めます。コード中では`std::meta::`を省略します。
+
+## データメンバ記述
+
+データメンバ記述（data member description）は`meta::define_aggregate()`に指定するオプションで、注入する非静的メンバ変数に関する情報を指定するものです。これは`(T, N, A, W, NUA, ANN)`の6つ組として定義され、それぞれ次の意味を持ちます
+
+- `T`: 型
+- `N`: 変数名（空でも可）
+- `A`: アライメント指定（空でも可）
+- `W`: ビットフィールド幅指定（空でも可）
+- `NUA`: `[[no_unique_address]]`指定の有無を表す`bool`値
+- `ANN`: アノテーション指定（値またはテンプレート引数オブジェクトを表現する映象）の列
+
+これは1つの非静的メンバ変数を定義する際の各種プロパティを指定するもので、データメンバ記述によって非静的メンバ変数は次のように指定されます
+
+- 型は`T`
+- `N`が空でない場合は`N`という名前で宣言され、`N`が空なら名前を持たない
+- `A`が空でない場合は`alignas(A)`というアライメント指定が宣言に指定され、`A`が空ならアライメント指定を伴わない
+- `W`が空でない場合は幅`W`のビットフィールドとなり、`W`が空ならビットフィールドではない
+- `NUA`が`true`なら`[[no_unique_address]]`属性を伴って宣言され、`false`なら伴わない
+
+データメンバ記述自体も映象（`std::meta::info`型）によって表現され、データメンバ記述を表現する映象は次の`meta::data_member_spec()`関数によって取得することができます。
+
+4章で紹介したメタ関数の中にはデータメンバ記述を表現する映象に対してそれに応じた動作をするものがあります
+
+- `meta::is_data_member_spec()`: `true`を返す
+- `meta::type_of()`: `T`の映象を返す
+- `meta::has_identifier()`: `N`が空でなければ`true`を返す
+- `meta::identifier_of()`、`meta::u8identifier_of()`: `N`が空でなければ`N`の文字列
+- `meta::is_bit_field()`: `W`が空でなければ`true`を返す
+- `meta::size_of()`: `W`が空なら（ビットフィールドでなければ）`sizeof(T)`を返す
+- `meta::alignment_of()`: `A`が空でなければ`A`を返し、空なら`alignment_of(^^T)`を返す
+- `meta::bit_size_of()`: `W`が空でなければ`W`を返し、空なら`CHAR_BIT * sizeof(T)`を返す
+
+## `meta::data_member_spec()`
+
+この関数は指定した引数によるデータメンバ記述を表現する映象を取得するためのものです。
+
 ```cpp{style=cppstddecl}
 namespace std::meta {
   struct data_member_options;
@@ -5514,11 +5589,315 @@ namespace std::meta {
   consteval info data_member_spec(info type, data_member_options options);
   
   consteval bool is_data_member_spec(info r);
-  
-  template<reflection_range R = initializer_list<info>>
-  consteval info define_aggregate(info type_class, R&& mdescrs);
 }
 ```
+
+`meta::data_member_spec()`はデータメンバ記述に対応する引数を受け取りますが、型以外の必須ではない指定は`meta::data_member_options`構造体によってまとめて指定します。`meta::data_member_options`構造体は次のように定義されます
+
+```cpp{style=cppstddecl}
+namespace std::meta {
+  struct data_member_options {
+    struct name-type {  // 説明専用
+      // コンストラクタ
+      template<class T>
+        requires constructible_from<u8string, T>
+      consteval name-type(T&&);
+
+      template<class T>
+        requires constructible_from<string, T>
+      consteval name-type(T&&);
+
+    private:
+      variant<u8string, string> contents; // 説明専用
+    };
+  
+    // データメンバ記述に対応するメンバ変数
+    optional<name-type> name;
+    optional<int> alignment;
+    optional<int> bit_width;
+    bool no_unique_address = false;
+    vector<info> annotations;
+  };
+}
+```
+
+内部クラスである`name-type`型はメンバ名を保持するための型であり、`char`/`char8_t`文字列likeな文字範囲から構築してその名前文字列を保持するためのものです。コンストラクタで変換するためのラッパーであり、それ以上の役割はありません。
+
+`meta::data_member_options`構造体は集成体型であり、データメンバ記述の型以外の各要素に対応するメンバ変数を持ちます。すべての指定はオプショナルであるため省略することもできます。
+
+```cpp
+constexpr info r1 = data_member_spec(^^int, { .name = "n", .alignment = 4 });
+
+// 最短
+constexpr info r2 = data_member_spec(^^int, { .name = "n" });
+```
+
+指定の際は指示付き初期化を使用することが推奨されますが、この場合はC++の指示付き初期化の制限に従って初期化はメンバの宣言順に指定する必要があります。初期化は任意の省略でき、その場合は指定なし（空）になります。
+
+```cpp
+data_member_spec(
+  ^^int, 
+  { 
+    .name = "n",
+    .alignment = 4,
+    // 途中は省略できる
+    .annotations = {
+      reflect_constant(1),
+      reflect_constant(2)
+    }
+  }
+);
+```
+
+`meta::data_member_options`および内部型`name-type`型は構造的な型ではありませんが、その値はコンパイル時専用の値になります。
+
+> `meta::data_member_spec(type, options)`
+
+`meta::data_member_spec()`はオプションから、1つのメンバ変数を指定するデータメンバ記述を表現する映象を返します。
+
+より正確には戻り値のデータメンバ記述はそれぞれ次のようになります
+
+- `T`: `meta::dealias(type)`によって表現される型
+- `N`: `options.name`が空ではないなら`options.name`によってエンコードされた識別子、そうでないなら空
+- `A`: `options.alignment`が空ではないなら`options.alignment`の保持する値、そうでないなら空
+- `W`: `options.bit_width`が空ではないなら`options.bit_width`の保持する値、そうでないなら空
+- `NUA`: `options.no_unique_address`の値
+- `ANN`: `options.annotations`の各要素`r`に対する`meta::constant_of(r)`の列
+
+この関数は次の条件が全て満たされない場合にエラーになります
+
+- `meta::dealias(type)`がオブジェクト型または参照型のいずれかを表現するもの
+- `options.name`が値を持つ場合、次のいずれかを満たす
+    - `std::holds_alternative<std::u8string>(options.name->contents)`が`true`であり、`std::get<std::u8string>(​options.name->contents)`がUTF-8として解釈した際に識別子として有効なトークン列である
+    - `std::holds_alternative<std::string>(options.name->contents)`が`true`であり、`std::get<std::string>(​options.name->contents)`が`char`のエンコーディングで解釈した際に識別子として有効なトークン列である
+    - いずれの場合でも、ユニバーサル文字名などは処理されず、直接識別子の指定として扱われる
+- `options.name`が値を持たない場合、`options.bit_width`は値を持ち、`options.annotations`は空である
+- `options.bit_width`が値を持つ場合、その値を`V`として次のことが成り立つ
+    - `meta::is_integral_type(type) || meta::is_enum_type(type)`が`true`
+    - `options.alignment`が値を持たない
+    - `options.no_unique_address`は`false`
+    - `V`は非負
+    - `V == 0`の場合、`options.name`は値を持たない
+    - `options.name`が値を持たない場合、`meta::is_const(type) || meta::is_volatile(type)`は`false`
+- `options.alignment`が値を持つ場合、その値は`meta::alignment_of(type)`以上
+    - 当然負の値もng
+- `options.annotations`に含まれる全ての映象`r`について、次の事が成り立つ
+    - `r`は何かしら型を持つものを表現している
+    - `meta::type_of(r)`が配列型ではないオブジェクト型を表現している
+    - `meta::constant_of(r)`の評価が例外によって終了しない
+
+複雑ですが、データメンバ記述に対応するメンバを手動で定義しようとしたときに定義できないような組み合わせを弾くものです。
+
+```cpp
+// メンバ変数の型として不正
+data_member_spec(^^::, { .name = "m" });  // ng
+
+// 識別子に使用できない文字が含まれている
+data_member_spec(^^int, { .name = "💩" });  // ng
+
+// 名前かビットフィールド幅のどちらかが必要
+data_member_spec(^^int, {});  // ng
+
+// 無名ビットフィールドはアノテーションを持てない
+data_member_spec(^^int, { .bit_width = 3, .annotations = { reflect_constant(2) }});  // ng
+
+// ビットフィールドにアライメント指定できない
+data_member_spec(^^int, { .bit_width = 3, .alignment = 4});  // ng
+
+// ビットフィールド幅は0以上
+data_member_spec(^^int, { .bit_width = -1 });  // ng
+
+// 本来のアライメントより厳しいアライメントを指定できない
+data_member_spec(^^int, { .name = "m", .alignment = 1});  // ng
+```
+
+この関数で取得したデータメンバ記述の映象は、`meta::define_aggregate()`に渡して1つのメンバ変数の指定になります。
+
+> `meta::is_data_member_spec(info r)`
+
+この関数は、`r`がデータメンバ記述を表現する映象である場合に`true`を返し、それ以外の場合に`false`を返します。
+
+```cpp
+constexpr info r = data_member_spec(^^int, { .name = "n" });
+
+static_assert(is_data_member_spec(r));
+static_assert(is_data_member_spec(^^int) == false);
+```
+
+## `meta::define_aggregate()`
+
+```cpp{style=cppstddecl}
+namespace std::meta {
+  template<reflection_range R = initializer_list<info>>
+  consteval info define_aggregate(info class_type, R&& mdescrs);
+}
+```
+
+`C`を`class_type`が表現するクラス型、`mdescrs`内の`k`番目の映象を`r_k`、`r_k`のデータメンバ記述を`(T_k, N_k, A_k, W_k, NUA_k, ANN_k)`とします。
+
+まず、この関数は次の条件のいずれかが満たされない場合にコンパイルエラー（例外送出ではない）になります
+
+- `C`がCV修飾されていないクラス型
+- `C`が評価コンテキスト内のどの時点においても不完全型
+- 全ての`r_k`に対して、`meta::is_data_member_spec(r_k)`が`true`
+- 全ての`r_k`に対して、`meta::is_complete_type(T_k)`が`true`
+- ある`r_k`に対して`k < l`となる`r_l`との組`(r_k, r_l)`について、`N_k`も`N_l`も空ではない場合、次のいずれかが成立する
+    - `N_k`と`N_l`が同一の識別子ではない
+    - `N_k`が`_`
+
+最後の条件は少しややこしいですが、1回の呼び出しにおいて注入しようとしているメンバ変数の名前に重複が無いこと（ただし`_`名は何回でも使える）を言っています。
+
+この関数は定数式における副作用として`C`の定義を完成させます。より正確には、その呼び出しにおいて次のような特性を持つ注入宣言（injected declaration）`D`を生成します
+
+- `D`のターゲットスコープは`C`と同じ
+- `D`の宣言位置（locus）は現在評価中のコア定数式の直後
+- `D`の特性シーケンスは映象`r_k`の列
+- `C`がクラステンプレート`T`の特殊化であり、`C`がローカルクラスではない場合、`D`は`T`の明示的特殊化となる
+- 各`r_k`に対して`D`のクラススコープに属する`public`アクセス可能な対応するエンティティ`M_k`が存在し、次のプロパティを持つ
+    - `N_k`が空の場合、`M_k`は無名ビットフィールド
+    - `N_k`が空ではない場合、`M_k`は`N_k`を名前とする非静的メンバ変数
+    - `M_k`の型は`T_k`
+    - `NUA_k`が`true`の場合のみ、`M_k`は`[[no_unique_address]]`を伴って宣言される
+    - `W_k`が空ではない場合、`M_k`はその値を幅とするビットフィールド
+    - `W_k`が空の場合、`M_k`はビットフィールドではない
+    - `A_k`が空ではない場合、`M_k`はアライメント指定`alignas(A_k)`を持つ
+    - `A_k`が空の場合、`M_k`はアライメント指定を持たない
+    - `ANN_k`内の各映象`r`に対して、`M_k`はその値が`r`であるアノテーションを持つ
+- ある`r_k`に対して`k < l`となる`mdescrs`内の`r_l`について、`r_k`に対応する宣言は`r_l`に対応する宣言よりも前に記述される
+
+最後に、この関数は`class_type`を戻り値として返します。
+
+### 呼び出せる場所の制限
+
+`meta::define_aggregate()`は`consteval`ブロック内からのみ呼び出すことができます。定数式を実行できるほかの場所、例えば`constexpr`変数の初期化式や`consteval`関数内などの他の場所からでは呼び出すことができず、コンパイルエラーになります。
+
+```cpp
+struct S1;
+
+consteval {
+  define_aggregate(^^S1, { data_member_spec(^^int, { .name = "m" }) }); // ok
+}
+
+struct S2;
+
+constexpr auto r = define_aggregate(^^S2, { data_member_spec(^^int, { .name = "m" }) });  // ng
+
+struct S3;
+
+consteval void call() {
+  define_aggregate(^^S3, { data_member_spec(^^int, { .name = "m" }) }); // ng
+}
+
+int main() {
+  call();
+}
+```
+
+任意の場所から呼び出せるようにすると、定義が完成されるタイミングとテンプレートのインスタンス化やSFINAE判定、他の定数式評価やメタ関数の判定タイミングなどと複雑に干渉するため、ある程度評価タイミングが自明かつ規定されている`consteval`ブロック内からの生成のみが許可されています。
+
+### 重複呼び出し
+
+重複、あるいはすでに定義を持つクラスに対する`meta::define_aggregate()`の呼び出しはコンパイルエラーになります。
+
+```cpp
+struct S;
+
+consteval {
+  define_aggregate(^^S, { data_member_spec(^^int, { .name = "m" }) }); // ok、初回
+  define_aggregate(^^S, { data_member_spec(^^int, { .name = "m" }) }); // ng、2回目
+}
+
+class C {};
+
+consteval {
+  define_aggregate(^^S, { data_member_spec(^^int, { .name = "m" }) }); // ng、3回目
+
+  define_aggregate(^^C, { data_member_spec(^^int, { .name = "m" }) }); // ng、Cは不完全型ではない
+}
+```
+
+これは`meta::define_aggregate()`の説明の際にあったコンパイルエラーになる条件の2つ目
+
+> `C`が評価コンテキスト内のどの時点においても不完全型
+
+で示されている条件に抵触するためです。
+
+上の例の1つ目の`consteval`ブロックにおける評価コンテキストはその呼び出しが行われている`consteval`ブロック内であり、1回目の`meta::define_aggregate()`呼び出しによって`S`が完全型になることで、定義宣言自体が2回目の`meta::define_aggregate()`呼び出しに先行しなくても（宣言は`consteval`ブロック直後に注入される）、2回目の呼び出しにおいてはその評価コンテキスト内で`S`の定義は完成しており、コンパイルエラーになります。
+
+### 共用体
+
+リフレクション機能とは直接関係ないのですが、C++26では共用体の仕様の調整がいくつか行われています。その中で、共用体のデフォルトコンストラクタとデストラクタがトリビアルになる条件の緩和は`meta::define_aggregate()`によって共用体を作成する際に影響があります。
+
+C++11以降C++23まで、共用体はそのメンバのいずれかがトリビアルなデフォルトコンストラクタを持たない場合にその共用体のデフォルトコンストラクタは削除され、同様にデストラクタもメンバのいずれかがトリビアルなデストラクタを持たない場合にその共用体のデストラクタは削除されていました。
+
+```cpp
+union U {
+  std::string s;
+};
+
+// C++23まで
+static_assert(std::is_trivially_default_constructible_v<U> == false);
+static_assert(std::is_destructible_v<U> == false);
+static_assert(std::is_trivially_destructible_v<U> == false);
+```
+
+共用体のデフォルトコンストラクタが暗黙に定義されるのは、そのメンバが全てトリビアルなデフォルトコンストラクタを持つ場合のみで、デストラクタがな暗黙に定義されるのはそのメンバが全てトリビアルなデストラクタを持つ場合でした。そしてその場合、デフォルトコンストラクタとデストラクタはトリビアルなものになります。
+
+C++26からはこの制限が緩和され、多くの場合にデフォルトコンストラクタとデストラクタが削除されず、トリビアルになりやすくなります。具体的には
+
+- 共用体のデフォルトコンストラクタ: 常に定義され、デフォルトメンバ初期化子を持つメンバが存在しない場合にのみトリビアルになる
+- 共用体のデフォルトデストラクタ: 次のいずれか
+    - ユーザー定義のデフォルトコンストラクタが存在する、あるいはデフォルトコンストラクタの呼び出しが失敗するような場合: 削除される
+    - デフォルトメンバ初期化子を持つメンバが存在し、そのメンバのデストラクタがトリビアルではない場合: 削除される
+    - それ以外の場合: トリビアルに定義される
+
+このことは他の特殊メンバ関数でも似た事情がありますが、C++26ではデフォルトコンストラクタとデストラクタのみの変更です。
+
+```cpp
+union U1 {
+  std::string s;
+};
+
+// C++26から
+static_assert(std::is_trivially_default_constructible_v<U1>);
+static_assert(std::is_trivially_destructible_v<U1>);
+
+union U2 {
+  std::string s = "str";
+};
+
+// C++26から
+static_assert(std::is_trivially_default_constructible_v<U2> == false);
+static_assert(std::is_destructible_v<U2> == false);
+static_assert(std::is_trivially_destructible_v<U2> == false);
+```
+
+`meta::define_aggregate()`においては注入するメンバにデフォルトメンバ初期化子を指定できないため、共用体の定義生成を行う場合にこの緩和がほぼ常に適用されます。
+
+```cpp
+union U;
+
+consteval {
+  define_aggregate(^^U, { data_member_spec(^^std::string, { .name = "s" }) });
+}
+
+static_assert(is_trivially_default_constructible_type(^^U));
+static_assert(is_trivially_destructible_type(^^U));
+```
+
+これによって、`meta::define_aggregate()`によって生成される共用体はデフォルトコンストラクタとデストラクタに関してはそのメンバ型によらずにトリビアルに暗黙定義されるようになるため、`std::variant`などのように共用体を内部に持ちながらそのメンバのトリビアル性をなるべく継承しようとするクラスを実装しやすくなります。
+
+### クラステンプレート
+
+> [Note 4: C can be a class template specialization for which there is a reachable definition of the class template. In this case, the injected declaration is an explicit specialization. — end note]
+
+> Remarks: If C is a specialization of a templated class and it has not been instantiated, C is treated as an explicit specialization.
+
+> During the implicit instantiation of any construct that resulted from the evaluation of an expression as a core constant expression, the instantiation context contains each point in the evaluation context ([expr.const]).
+
+[ Note 1: Implicit instantiations can result from invocations of library functions ([meta.reflection]). The evaluation context can include synthesized points associated with injected declarations produced by std::meta::define_aggregate ([meta.reflection.define.aggregate]). — end note ]
+
+## memo
 
 injected declaration
 
