@@ -90,6 +90,8 @@ C++26 静的リフレクションにおいては、リフレクション（refle
 
 映象については、値としてのリフレクション値が鏡像、象、ソースコード構成要素を象るものであることなどと、掬映との対応から映象としました。
 
+象嵌
+
 ## 注意など
 
 本書はC++26をベースとして記述されています。そのため、C++23までに導入されている機能については特に導入バージョンについて触れず、既知のものとして詳しい解説なども行いません。
@@ -127,9 +129,9 @@ namespace std {
 
 \clearpage
 
-# `^^` - リフレクション演算子
+# `^^`
 
-リフレクションの出発点はまずソースコードについての情報をクエリすることにあります。C++26 静的リフレクション機能ではそのために、ソースコードの構成要素をプログラムコードから扱うことのできる中間形式としての値に落とし、ソースコード情報のクエリはこの値に対して統一的に専用のメタ関数（後述）によって行います。
+リフレクションの出発点はまずソースコードについての情報をクエリすることにあります。C++26 静的リフレクション機能ではそのために、ソースコードの構成要素をプログラムコードから扱うことのできる中間形式としての値に持ち上げて、ソースコード情報のクエリはこの値に対して統一的に専用のメタ関数（後述）によって行います。
 
 このソースコードの構成要素を表現する値を取得する操作は、`^^`演算子によって行います。
 
@@ -292,7 +294,7 @@ constexpr auto r = ^^::;
 ```
 reflection-name:
   nested-name-specifier(opt) identifier
-  nested-name-specifier template identifier
+  nested-name-specifier `template` identifier
 ```
 
 `nested-name-specifier`は`::`によってネストしてアクセスされる名前を表し、`identifier`はいわゆる識別子名で変数名やクラス名のような名前を表します。
@@ -485,9 +487,9 @@ template<typename T>
 void f(T) {}  // 宣言2（再宣言）
 
 template<typename T>
-void f(T&) {} // オーバーロード1
+void g(T&) {} // オーバーロード1
 template<typename T>
-void f(T*) {} // オーバーロード2
+void g(T*) {} // オーバーロード2
 
 consteval void example() {
   auto r1 = ^^f; // ok、関数テンプレートfの映象
@@ -2135,8 +2137,6 @@ namespace std::meta {
 
 `meta::type_of(r)`は`r`の表現するものの型を表現する映象を返します。
 
-`r`は何かしら型を持つものを表現している必要があり、そうでない場合はエラーになります。`r`がコンストラクタやデストラクタを表現している場合もエラーになります。
-
 ```cpp
 void f(int);
 
@@ -2149,7 +2149,25 @@ consteval void example() {
 }
 ```
 
-型自体は型を持たないため、型の映象に対してもエラーになります。
+この関数は`r`が次のいずれかのものを表現していない場合にエラーになります
+
+- 値
+- アノテーション
+- オブジェクト
+- 変数
+- 関数
+    - その型に推定されていないプレースホルダ型を含まない
+    - コンストラクタかデストラクタではない
+- 列挙子
+- 非静的メンバ変数
+- 無名ビットフィールド
+- 直接の基底クラス関係
+- データメンバ記述
+- 関数引数
+
+この関数はこのいずれかに該当するものに対して、その型の映象を返します。
+
+型自体は型を持たないため、型の映象に対してもエラーになります。また、構造化束縛も含まれません。
 
 ```cpp
 type_of(^^int); // ng
@@ -5461,9 +5479,474 @@ constexpr auto r4 = substitute(^^fn, {constant_of(^^N)});     // ng
 
 この節では映象の保持と表現を使い分けていますが、本書の他の部分では映象は常に他の何かを表現するものとして扱います。
 
-# `[: r :]` - スプライス式
+# `[: r :]`
 
-[ 注1: トークン `[:` および `:]` は、ダイグラフ（二文字表記）から構成することはできない。 — 注釈終わり ]
+ここまでで、C++26静的リフレクション機能におけるソースコード構成要素のクエリに関する部分は出揃っています。掬映式でコード要素を表現する映象を取得して、ライブラリメタ関数によってそこからその詳細情報を定数式で使用可能な形で取り出して処理します。
+
+それを実際にメタプログラミングで活用するためにはコード生成の方法が必要です。メタ関数を駆使すればそれをテンプレートメタプログラミングの文脈につなげてコード生成を行うことはできますが、それでできることはこれまでとあまり変わりありません。
+
+C++26の静的リフレクション機能において提供されるコード生成サポートは、`[: r :]`という形の構文によるもので、これは映象`r`の表現するものをコードの指定箇所に嵌め込む式です。
+
+本書ではこの`[: r :]`の構文の事を**象嵌（ぞうがん）**（splice/splicing）と呼びます。
+
+象嵌には大きく分けて次の4つの形式があり、映象`r`の表現するものをそれぞれの形式と文脈に応じてその場所に埋め込みます
+
+- `[: r :]`
+    - 式が許容される文脈: `r`の表現するものを評価結果とする式
+    - 型が許容される文脈: `r`の表現する型
+    - 名前空間が許容される文脈: `r`の表現する名前空間
+- `typename [: r :]`: `r`が表現する型による型指定子
+- `template [: r :]`: `r`が表現するテンプレートに対応するテンプレート名
+- `[: r :]::`: `r`が表現する名前空間や型に対応するネストした名前指定
+
+象嵌のオペランド`r`は`std::meta::info`型の定数式である必要があります。
+
+## 象嵌指定子
+
+`[:r:]`そのもの、象嵌指定子（splice-specifier）の文法は次のように定義されています
+
+```
+splice-specifier:
+  [: constant-expression :]
+```
+
+オペランドである`constant-expression`は、`std::meta::info`型への暗黙変換が適用可能な定数式である必要があります。定数式であればいいので、映象を返すメタ関数などをそのまま使用できます。
+
+オペランド`r`がある構成要素`X`を表現する映象であるとき、その象嵌指定子`[:r:]`は次のどちらかを示す（designate）ものです
+
+- `X`がエンティティである場合: `X`の元となるエンティティ
+    - 例えば、エイリアスはそれが指すものになる
+- それ以外の場合: `X`
+
+```cpp
+[: ^^:: :]  // 名前空間を示す象嵌指定子
+[: ^^int :] // 型を示す象嵌指定子
+[: annotations_of(^^S)[0] :]  // アノテーションを示す象嵌指定子
+[: bases_of(^^D, access_context::current()) :]  // 直接の基底クラス関係を示す象嵌指定子
+```
+
+これは象嵌指定子が何を示すかの例であり、これらが有効になるかはその形式と文脈によります。
+
+象嵌指定子は規格の文法上の区別であり、本書では以降象嵌指定子のことも単に象嵌と呼びます。
+
+なお、象嵌を構成する`[:`と`:]`は代替トークン（ダイグラフ）から構成することはできません。
+
+```cpp
+// どれも象嵌指定子とはみなされない
+<:: r ::>
+[: r ::>
+<:: r :]
+```
+
+### 象嵌特殊化指定子
+
+`[:r:]<Args...>`のような形の象嵌は象嵌特殊化指定子（splice-specialization-specifier）と呼ばれ、次のように定義されています
+
+```
+splice-specialization-specifier:
+  splice-specifier < template-argument-list(opt) >
+```
+
+依存していない（オペランドが値依存ではない、後述）象嵌特殊化指定子はテンプレートを示すものであり、そうでない場合はコンパイルエラーになります。
+
+象嵌特殊化指定子の構文解析には少し注意点があり、その中の象嵌（`[:r:]`）に続く`<`がテンプレート引数リストの開始の山かっことみなされるのは次のいずれかの場合です
+
+- 象嵌の前に`typename`がある
+- 象嵌の前に`template`がある
+- その象嵌は型のみが許容される文脈にある
+
+これ以外の場合、`[:r:]<Args...>`における`<`は比較演算子として解釈されます。
+
+```cpp
+constexpr int v = 1;
+
+template<int V>
+struct TCls {
+  static constexpr int s = V + 1;
+};
+
+// テンプレート引数として`([:^^v:])`を持つ象嵌特殊化指定子
+using alias = [:^^TCls:]<([:^^v:])>;  // ok、型のみが許容される文脈
+
+static_assert(alias::s == 2);
+
+auto o1 = [:^^TCls:]<([:^^v:])>();              // ng、`<`は小なり演算子
+auto o2 = typename [:^^TCls:]<([:^^v:])>();     // ok、o2は型TCls<1>のオブジェクト
+
+consteval int bad_splice(std::meta::info v) {
+  return [:v:];                                 // ng、vは定数式ではない
+}
+```
+
+最後の例は少し戻りますが、象嵌のオペランドが定数式ではない（`consteval`関数の引数名は定数式ではない）一例です。
+
+## 式の象嵌
+
+`[:r:]`に`typename`が先行せず`::`が後に続かない形式であり、式が許容される文脈にある場合、その象嵌は式の象嵌（Expression splicing）です。この場合の象嵌は象嵌式（splice-expression）という式になります。
+
+象嵌式の文法は次のように定義されています
+
+```
+splice-expression:
+  splice-specifier
+  `template` splice-specifier
+  `template` splice-specialization-specifier
+```
+
+それぞれ`[:r:]`、`template [:r:]`、`template [:r:]<Args...>`の形の象嵌になります。3つの形式はいずれも象嵌式であり、象嵌式が評価された結果としてどうなるかが3つの形式毎に指定されます。
+
+象嵌式は`primary-expression`というカテゴリの式の基本単位に当たる式で、リテラルや変数名を指定するid式などと同じタイプの式です。したがって、式を使用可能な多くの場所で象嵌式は使用可能です。
+
+### `splice-specifier`
+
+`splice-specifier`の形式（`[:r:]`）において、その象嵌式を`E`、その象嵌が示すものを`S`とします。なお、ここでの`S`は象嵌`[:r:]`が示すものであり映象`r`とは異なります。
+
+まず、`S`が次のいずれかの場合に象嵌式はコンパイルエラーになります。
+
+- コンストラクタ
+- デストラクタ
+- 無名ビットフィールド
+- 次の条件を満たすローカルエンティティ
+    - `S`の式と`S`が導入された箇所との間にラムダスコープが介在する
+    - 囲むすべての`typeid`式の影響を無視したと仮定した時に、その式が評価される可能性がある（potentially evaluated）
+
+そうではない場合、次のいずれかに該当すればそこで指定されているように評価結果を表します
+
+- `S`が関数`F`である場合: `E`は次の全てを含むオーバーロード集合を表す（この場合、オーバーロード解決が行われる）
+    - `F`の宣言のうち`E`よりも前に現れるもの、あるいは
+    - `E`が完全クラスコンテキストにあるような最も外側のクラスのクラス指定子の直後の位置よりも前に現れる`F`の宣言
+- `S`がオブジェクトまたは非静的メンバ変数の場合: `E`は`S`を指す左辺値
+    - `E`の型は`S`の型と同一であり、`S`がビットフィールドである場合のみ`E`もビットフィールドとなる
+- `S`が直接の基底クラス関係`(D, B)`である場合: `E`は`S`を示す左辺値。`E`の型は`B`
+- `S`が変数または構造化束縛である場合: 後述
+- `S`が値または列挙子である場合: `E`は`S`を算出するprvalueであり、型は`S`と同じ
+
+いずれにも該当しない場合はコンパイルエラーになります。
+
+```cpp
+using namespace std::meta;
+
+int f() {
+  return 1;
+}
+
+int N = 2;
+
+int main() {
+  int a = [:^^f:]();                // ok、関数の場合
+  int b = [:reflect_object(N):];    // ok、オブジェクトの場合
+  int c = [:reflect_constant(3):];  // ok、定数の場合
+
+  std::println("{}, {}, {}", a, b, c);
+}
+```
+```
+1, 2, 3
+```
+
+`S`が変数または構造化束縛である場合は少しややこしいのでこちらで説明します。この場合まず、`S`は次のいずれかを満たしている必要があります
+
+- 静的ストレージに配置されている
+- スレッドローカルストレージに配置されている
+- `E`を囲むスコープに存在する
+
+そうであるならば、`E`は`S`の示すオブジェクトまたは関数`X`を表す左辺値です。ただし、ここでの「`S`の示すオブジェクト」というのは変数に関連付けられているオブジェクトや構造化束縛に関連付けられているオブジェクト、あるいは参照の参照先のオブジェクトを意味しています。
+
+`X`がビットフィールドである場合にのみ`E`もビットフィールドになります。
+
+また、`E`が契約アサーション`C`の述語内に現れており、`S`が次のいずれかである場合
+
+- `C`の外側で宣言された、オブジェクト型`T`を持つ変数
+- `C`の外側で宣言された、`T`への参照型を持つ変数
+- 対応する変数が`C`の外側で宣言されている、型`T`の構造化束縛
+
+この場合`E`の型は`const T`になります。そうでなければ、`E`の型は`S`の型と同じになります。この時、参照型である変数または構造化束縛を指定する象嵌式の型は非参照型に調整されます。
+
+```cpp
+using namespace std::meta;
+
+int main() {
+  std::pair p{1, 2.0};
+  const auto& [s1, s2] = p;
+  double& d = p.second;
+
+  int a = [:^^s1:];
+  double b = [:^^d:];
+  
+  std::println("{}, {}", a, b);
+
+  // [:^^s1:]の型は参照型ではない
+  static_assert(is_same_type(^^decltype([:^^s1:]), ^^const int));
+}
+```
+```
+1, 2
+```
+
+最後の契約アサーションの述語内に関する条件は、契約アサーションの述語における暗黙の`const`化を象嵌式を通した時でも適用するということです。
+
+```cpp
+void f(int p)
+  pre(( ++p, true))       // ng、pはconst
+  pre(( ++[:^^p:], true)) // ng、[:^^p:]もconst
+{}
+```
+
+### `template splice-specifier`
+
+`template splice-specifier`の形式の象嵌式（`template [:r:]`）においてはまず、象嵌`splice-specifier`はコンストラクタテンプレートではない関数テンプレート`T`を示すものである必要があります。
+
+そして、この象嵌式`E`は`T`の宣言のうち次の全てを含むオーバーロード集合を表す（この場合、オーバーロード解決が行われる）
+
+- `T`の宣言のうち`E`よりも前に現れるもの、あるいは
+- `E`が完全クラスコンテキストにあるような最も外側のクラスのクラス指定子の直後の位置よりも前に現れる`T`の宣言
+
+このオーバーロード集合収集条件は1つ前の形式においても出てきましたが、象嵌式の場所から参照できる妥当な関数を集めている規則です。クラスに関する条件は、そのクラスのメンバ関数を収集する条件です。
+
+このオーバーロード解決の過程においては、候補となる関数テンプレートに対してテンプレート引数推論が行われ、その結果生成された特殊化が候補関数として扱われます。
+
+この形式の象嵌式は関数テンプレートを象嵌するものです。ただし、1つ前の形式の関数の場合と同様に呼び出しまで行うわけではありません。
+
+```cpp
+template<typename T>
+T f(T) {
+  return 1;
+}
+
+int main() {
+  int res = template [:^^f:](0);
+  std::println("{}", res);
+}
+```
+```
+1
+```
+
+関数テンプレートの象嵌はこの形式でなければならず、`template`無しの1つ前の形式では象嵌できません。
+
+```cpp
+int main() {
+  int res = [:^^f:](0);  // ng、templateが必要
+}
+```
+
+1つ前の形式の関数の場合もそうですが、オーバーロード集合の映象を取得できないため、関数の象嵌と呼び出し時に本来の意味でのオーバーロード解決が行われることはC++26ではないはずです。これらのオーバーロード解決に関する言及は、デフォルト引数の選択や引数型の適合などの処理を行うことを意味しています。すなわち、引数が合致しない様な呼び出しはコンパイルエラーになります。
+
+### `template splice-specialization-specifier`
+
+`template splice-specialization-specifier`の形式の象嵌式（`template [:r:]<Args...>`）においてはまず、`splice-specialization-specifier`内の象嵌`splice-specifier`はテンプレート`T`を示すものである必要があります。
+
+そして、この象嵌式を`E`とします。
+
+`T`が関数テンプレートである場合、`E`は`T`の宣言のうち次の全てを含むオーバーロード集合を表す（この場合、オーバーロード解決が行われる）
+
+- `T`の宣言のうち`E`よりも前に現れるもの、あるいは
+- `E`が完全クラスコンテキストにあるような最も外側のクラスのクラス指定子の直後の位置よりも前に現れる`T`の宣言
+
+そうではなく`T`が変数テンプレートである場合、`splice-specialization-specifier`のテンプレート引数リストに対応する`T`の特殊化を`S`とすると、`E`は`S`に関連付けられたオブジェクトを参照する左辺値であり、その型は`S`と同じになります。
+
+それ以外の場合はコンパイルエラーになります。
+
+最初のケース、関数テンプレートの場合の例
+
+```cpp
+template<typename T, typename U>
+T f(U) {
+  return 1;
+}
+
+int main() {
+  int res = template [:^^f:]<int>(0);
+  std::println("{}", res);
+}
+```
+```
+1
+```
+
+変数テンプレートの場合の例
+
+```cpp
+template<typename T>
+int V = 2;
+
+int main() {
+  int res = template [:^^V:]<int>;
+  std::println("{}", res);
+}
+```
+```
+2
+```
+
+この形式ではどちらの場合においても、`template`キーワードが無いと`<`が比較演算子として解釈されてしまいます。
+
+### クラスのメンバアクセス
+
+[Note 4: Class members are accessible from any point when designated by splice-expressions ([class.access.base]). A class member access expression ([expr.ref]) whose right operand is a splice-expression is ill-formed if the left operand (considered as a pointer) cannot be implicitly converted to a pointer to the designating class of the right operand. — end note]
+
+
+象嵌式（最初の形式）はクラスのメンバアクセスにおいても使用することができます。このとき、`.`と`->`の両演算子によるメンバアクセス`o.m`と`p->m`においてどちらのオペランドに対してもスプライス式を指定することができます。
+
+```cpp
+struct S {
+  int m;
+};
+
+int main() {
+  S s { .m = 10 };
+  S* p = &s;
+
+  int dot = [:^^s:].[:^^S::m:];     // ok
+  int arrow = [:^^p:]->[:^^S::m:];  // ok
+
+  std::println("{}", dot);
+  std::println("{}", arrow);
+}
+```
+
+`.`および`->`の右オペランドの象嵌式はクラスメンバを示すものである必要がありますが、通常のメンバアクセスと同じアクセスができます。例えば、関数や静的メンバへアクセスできます。
+
+```cpp
+struct S {
+  void f() {
+    std::println("S::f()");
+  }
+
+  static inline N = 10;
+};
+
+int main() {
+  S s{};
+
+  s.[:^^S::f:](); // ok
+  int n = s.[:^^S::N:]; // ok
+
+  std::println("{}", n);
+}
+```
+```
+S::f()
+10
+```
+
+`std::meta::bases_of()`などを用いると直接の基底クラス関係として基底クラスに関する映象を取得できます。通常のメンバアクセス式では基底クラスへのアクセスを行えませんが（基底クラスを示す名前が無いため）、直接の基底クラス関係を象嵌することで基底クラスへアクセスできます。
+
+```cpp
+using namespace std::meta;
+
+struct B {
+  int b = 1;
+};
+
+struct D : B {};
+
+int main() {
+  D d{};
+
+  // Dの基底クラス関係(D, B)の映象を取得
+  constexpr info rb = bases_of(^^D, access_context::current())[0];
+
+  // 基底クラスサブオブジェクトへのアクセス
+  int b = d.[:rb:].b; // ok
+
+  std::println("{}", b);
+}
+```
+```
+1
+```
+
+通常のメンバアクセス式（`o.m`/`p->m`）を用いて基底クラスのサブオブジェクトにアクセスできるのは、象嵌式のみです。
+
+これらの象嵌式によるクラスメンバアクセスは通常のメンバアクセスよりも直接的なもので、メンバ名の探索やアクセスチェックが行われず、象嵌式のオペランドの映象が表現しているメンバに対して直接のアクセスを行います。
+
+```cpp
+using namespace std::meta;
+
+class C {
+  int n = 10;
+};
+
+int main() {
+  C c{};
+
+  // C::nの映象を取得
+  constexpr info rcn = nonstatic_data_members_of(^^C, access_context::unchecked())[0];
+  // これはできない
+  //constexpr info rcn = ^^C::n;
+
+  // C::nへのアクセス
+  int n = c.[:rcn:];  // ok
+  
+  std::println("{}", n);
+}
+```
+```
+10
+```
+
+メンバ名の探索を行わないといっても、存在しないメンバにアクセスできるわけではありません。当然、そのクラスに存在するメンバの映象を用いて象嵌式に夜アクセスを行う必要があります。
+
+### かっこ？
+
+
+The constant-expression of a template-argument shall not be an unparenthesized splice-expression.
+
+```cpp
+constexpr auto i = e<[:^^h:]>;
+  // error: unparenthesized splice-expression used as template argument
+constexpr auto j = e<([:^^h:])>;  // OK
+```
+
+
+```cpp
+template<auto V>
+constexpr int e = [:V:];
+constexpr int g = 42;
+
+constexpr auto h = ^^g;
+constexpr auto i = e<[:^^h:]>;          // error: unparenthesized splice-expression used as template argument
+constexpr auto j = e<([:^^h:])>;        // OK
+```
+
+## 型の象嵌
+
+```
+splice-scope-specifier:
+  splice-specifier
+  `template`(opt) splice-specialization-specifier
+```
+
+
+### 型要件
+
+Type Splicing [dcl.type.splice]
+
+```
+splice-type-specifier:
+  `typename`(opt) splice-specifier
+  `typename`(opt) splice-specialization-specifier
+```
+
+## 名前空間・スコープの象嵌
+
+## 名前空間のみが許容される文脈
+
+## 構文解析に関して
+
+
+A splice-specifier or splice-specialization-specifier that is not followed by :: is never interpreted as part of a splice-scope-specifier. The keyword template may only be omitted from the form templateopt splice-specialization-specifier :: when the splice-specialization-specifier is preceded by typename.
+
+## 値依存
+
+Dependent splice specifiers [temp.dep.splice]
+
+Dependent namespaces [temp.dep.namespace]
+
+## アドレス
+
+## memo
 
 represents と designates
 
@@ -5477,17 +5960,12 @@ primary-expression
 
 - (4.3) そのid式またはスプライス式が非静的データメンバを指定しており、かつ、それが評価されないオペランド内に現れる場合。
 
-`typename template [:^^TCls:]<3>::type`、typename/templateが無いと`<`が比較演算子扱いになる
-
-```cpp
-constexpr auto i = e<[:^^h:]>;
-  // error: unparenthesized splice-expression used as template argument
-constexpr auto j = e<([:^^h:])>;  // OK
-```
-
 `obj.template [:R:]`、`ptr->template [:R:]`は`template [:R:]`とは異なる
 
+A splice-expression is value-dependent if its splice-specifier or splice-specialization-specifier is dependent ([temp.dep.splice]).
 
+12.2.3 [over.match.viable] Viable functions
+　オーバーロードの解決に関して
 
 ## スプライスの制限
 
@@ -5497,7 +5975,7 @@ constexpr auto j = e<([:^^h:])>;  // OK
 - テンプレートパラメータ宣言での使用
 - 指示付き初期化における指示子としての使用
 
-# リフレクションを支援する言語機能
+# リフレクション機能によるメタプログラミングを支援する言語機能
 
 この章では、静的リフレクション機能と非常に関連するC++26で追加された2つの言語機能について紹介します。
 
@@ -5551,7 +6029,9 @@ auto tup = std::make_tuple(0, 'a', 3.14);
 }
 ```
 
-展開文はイテレーション対象の`expansion-initializer`の種類によって3つのタイプに分類され、それぞれ動作が異なります。
+展開文の展開処理は、コンパイルが展開文に到達したタイミングで行われます。これは定数式評価がそこに到達したタイミングよりも前であり、展開対象の`expansion-initializer`はその時点でサイズが判明しているものである必要があります。ただし、その要素自体は展開時点で確定している必要はありません。
+
+展開文は展開対象の`expansion-initializer`の種類によって3つのタイプに分類され、それぞれ動作が異なります。
 
 ### リストの展開
 
@@ -5712,6 +6192,7 @@ template for (constexpr auto elem : std::array{1, 2, 3}) {
 これは、実行時に取得できる`std::array`が該当します。
 
 ```cpp
+// 非constexpr関数
 auto f() -> std::array<int, 3> {
   return {1, 2, 3};
 }
@@ -5742,25 +6223,13 @@ struct S {
 
 int main() {
   // members_of()の結果
-  template for (auto r : members_of(^^S, access_context::current())) {  // ng
+  template for (constexpr auto r : members_of(^^S, access_context::current())) {  // ng
     std::println("{}", display_string_of(r));
   }
 }
 ```
 
-先ほど見たように反復展開文（というか展開文すべて）は範囲`for`と同様の言語組み込みマクロのような糖衣構文であり、通常の式と文によるコードに展開されます。そのため、コンパイル時`std::vector`を実行時変数で初期化しようとする一文が展開されます。
-
-```cpp
-{
-  // コンパイル時`std::vector`でrangeを初期化できない
-  decltype(auto) range = (members_of(^^S, access_context::current()));  // ng
-  auto begin = range.begin();
-
-  ...
-}
-```
-
-ループ変数の宣言に`constexpr`を追加しても、結局`range`変数の行で`std::vector`が解放される必要があるため問題は解決しません。
+先ほど見たように反復展開文（というか展開文すべて）は範囲`for`と同様の言語組み込みマクロのような糖衣構文であり、通常の式と文によるコードに展開されます。そのため、コンパイル時`std::vector`を変数に受けて使用するような文が展開されます。
 
 ```cpp
 {
@@ -5882,13 +6351,63 @@ int main() {
 
 他の2つの展開文の形式にマッチせず、`expansion-initializer`が構造化束縛可能ではない場合、コンパイルエラーになります。
 
-分解展開文においては、ループ変数の宣言に`constexpr`が指定されていなければ、構造化束縛で分解する対象やその要素、展開文本体まで、定数式で実行されたり実行可能であることは要求されません。構造化束縛による分解の数はその対象がコンパイル時に利用可能かどうかとは関係なく、その型から決定できるためです。
+分解展開文においては、ループ変数の宣言に`constexpr`が指定されていなければ、構造化束縛で分解する対象やその要素、展開文本体まで、展開時に定数式で実行されたり実行可能であることは要求されません。構造化束縛による分解の数はその対象がコンパイル時に利用可能かどうかとは関係なく、その型から決定できるためです。
 
-ループ変数の宣言に`constexpr`が指定されている場合は構造化束縛で分解する対象と各値の取得はコンパイル時に実行可能である必要がありますが、その場合でも展開文本体が定数式で実行されるわけではありません。
+ループ変数の宣言に`constexpr`が指定されている場合は構造化束縛で分解する対象と各値の取得はコンパイル時に実行可能である必要がありますが、その場合でも展開文本体が展開時に定数式で実行されるわけではありません。
+
+### コンパイル時世界と実行時世界の橋渡し
 
 3つの展開文の形式全てにおいて展開文の展開のためのイテレーションそのものはコンパイル時に実行できる必要があるものの、展開される文そのものは展開時（コンパイル時）に実行可能である必要はありません。
 
-展開文のこの性質によって、コンパイル時にしか使用できないもの（コンパイル時専用の値など）を実行時の文脈に移行することができ、展開文はコンパイル時世界と実行時世界の丁度狭間に位置しています。
+通常の`for`文（範囲`for`含む）自体も定数式で評価可能であり、`consteval`関数内などに書かれていればコンパイル時専用の値をイテレーションすることができます。しかし、その場合はイテレーション対象から`for`文の本体まで、同じ定数式の評価内で評価され、評価可能である必要があります。
+
+例えば、映象のリストを返すメタ関数のイテレーションを通常の`for`で行う場合、`for`文の本体およびその実行は定数式である必要があります。この制限により、メタ関数の呼び出しと実行時処理（`std::println()`など）を同時に記述することができません。
+
+```cpp
+using std::meta;
+
+struct S {
+  int n;
+  void f();
+};
+
+constexpr void f() {
+  // ng、コンパイル時専用の値を非constexpr変数で使用しようとしている
+  for (auto r : std::define_static_array(members_of(^^S, access_context::current()))) {
+    std::println("{}", display_string_of(r));
+  }
+}
+
+consteval void g() {
+  // std::define_static_array()は不要になる
+  for (auto r : members_of(^^S, access_context::current())) {
+    std::println("{}", display_string_of(r)); // ng、定数式で実行できない
+  }
+}
+
+int main() {
+  f();
+  g();
+}
+```
+
+展開文自体は`consteval`コンテキストの中にある必要はなく、展開結果は実行時にも実行可能です。
+
+```cpp
+void f() {
+  template for (constexpr auto r : std::define_static_array(members_of(^^S, access_context::current()))) {
+    std::println("{}", display_string_of(r));
+  }
+}
+
+int main() {
+  f();  // ok
+}
+```
+
+また、展開文の展開はそれがコンパイルされる際に一度だけ行われます。その場所に後から定数式および実行時に到達した時には、展開後の文を逐次実行することになります。通常の`for`文は実行が到達するごとに毎回実行されるため、この点も異なります。
+
+展開文のこのような性質によって、コンパイル時にしか使用できないもの（コンパイル時専用の値など）を実行時の文脈に移行することができ、展開文はコンパイル時世界と実行時世界の丁度狭間に位置しています。
 
 ### `break`/`continue`
 
@@ -5989,7 +6508,7 @@ static_assert(
 );
 ```
 
-`consteval`ブロックの評価は`static_assert`同様にコンパイルが及んだタイミングで評価されます。これは定数式の評価がそこに到達するタイミングとは異なります。
+`consteval`ブロックの評価は`static_assert`同様にコンパイルが及んだタイミングで評価されます。これは定数式の評価がそこに到達するタイミングとは異なり、関数の中に書かれている場合はそれよりも早いタイミングです。
 
 ```cpp
 consteval {
@@ -6747,6 +7266,8 @@ TU-local（リフレクト式）
 [ 編集者注: 本稿全体を通じて、リフレクション（`std::meta::info` 型のオブジェクト）はあるソース構成要素を「表現」し、そのリフレクションをスプライスすることは当該ソース構成要素を「指し示す」ものとして記述しています。例えば、`^^int` は型 `int` を表現し、`[: ^^int :]` は型 `int` を指し示します。 ]
 
 コア定数式 ([expr.const]) としての式の評価中に、個々の演算子のオペランドと、順序付けされていない、または不定に順序付けされている個々の式の部分式の評価は、字句順に評価されます。
+
+13.8.3.4 [temp.dep.constexpr] Value-dependent expressions
 
 # 謝辞
 
