@@ -5489,13 +5489,13 @@ C++26の静的リフレクション機能において提供されるコード生
 
 本書ではこの`[: r :]`の構文の事を**象嵌（ぞうがん）**（splice/splicing）と呼びます。
 
-象嵌には大きく分けて次の4つの形式があり、映象`r`の表現するものをそれぞれの形式と文脈に応じてその場所に埋め込みます
+象嵌には大きく分けて次の4つの形式があり、映象`r`の表現するものをそれぞれの形式と文脈に応じてコード構成要素に戻してその場所に埋め込みます
 
 - `[: r :]`
     - 式が許容される文脈: `r`の表現するものを評価結果とする式
     - 型が許容される文脈: `r`の表現する型
     - 名前空間が許容される文脈: `r`の表現する名前空間
-- `typename [: r :]`: `r`が表現する型による型指定子
+- `typename [: r :]`: `r`が表現する型による型指定
 - `template [: r :]`: `r`が表現するテンプレートに対応するテンプレート名
 - `[: r :]::`: `r`が表現する名前空間や型に対応するネストした名前指定
 
@@ -5503,7 +5503,7 @@ C++26の静的リフレクション機能において提供されるコード生
 
 ## 象嵌指定子
 
-`[:r:]`そのもの、象嵌指定子（splice-specifier）の文法は次のように定義されています
+`[:r:]`そのもの、象嵌指定子（`splice-specifier`）の文法は次のように定義されています
 
 ```
 splice-specifier:
@@ -5783,9 +5783,6 @@ int main() {
 
 ### クラスのメンバアクセス
 
-[Note 4: Class members are accessible from any point when designated by splice-expressions ([class.access.base]). A class member access expression ([expr.ref]) whose right operand is a splice-expression is ill-formed if the left operand (considered as a pointer) cannot be implicitly converted to a pointer to the designating class of the right operand. — end note]
-
-
 象嵌式（最初の形式）はクラスのメンバアクセスにおいても使用することができます。このとき、`.`と`->`の両演算子によるメンバアクセス`o.m`と`p->m`においてどちらのオペランドに対してもスプライス式を指定することができます。
 
 ```cpp
@@ -5872,9 +5869,9 @@ int main() {
   C c{};
 
   // C::nの映象を取得
-  constexpr info rcn = nonstatic_data_members_of(^^C, access_context::unchecked())[0];
+  constexpr auto rcn = nonstatic_data_members_of(^^C, access_context::unchecked())[0];
   // これはできない
-  //constexpr info rcn = ^^C::n;
+  //constexpr auto rcn = ^^C::n;
 
   // C::nへのアクセス
   int n = c.[:rcn:];  // ok
@@ -5886,7 +5883,24 @@ int main() {
 10
 ```
 
-メンバ名の探索を行わないといっても、存在しないメンバにアクセスできるわけではありません。当然、そのクラスに存在するメンバの映象を用いて象嵌式に夜アクセスを行う必要があります。
+メンバ名の探索を行わないといっても、存在しないメンバにアクセスできるわけではありません。同様に、メンバアクセス式の左右のオペランド型のチェックは行われるため、CV修飾などがマッチしている必要があります。
+
+```cpp
+struct S {
+  void f() {}
+};
+
+struct S2 {
+  int n;
+};
+
+int main() {
+  const S s[];
+
+  s.[:^^S::f:](); // ng、非constメンバ関数の呼び出し
+  s.[:^^S2::n:];  // ng、別のクラスのメンバへのアクセス
+}
+```
 
 ### かっこ？
 
@@ -5912,16 +5926,9 @@ constexpr auto j = e<([:^^h:])>;        // OK
 
 ## 型の象嵌
 
-```
-splice-scope-specifier:
-  splice-specifier
-  `template`(opt) splice-specialization-specifier
-```
+`[:r:]`に`template`が先行せず`::`が後に続かない形式であり、（`typename`が先行しない場合は）型のみが許容される文脈にある場合、その象嵌は型の象嵌（Type Splicing）です。これは象嵌型指定子（splice-type-specifier）と呼ばれ、式ではありません。
 
-
-### 型要件
-
-Type Splicing [dcl.type.splice]
+象嵌型指定子の文法は次のように定義されています
 
 ```
 splice-type-specifier:
@@ -5929,9 +5936,174 @@ splice-type-specifier:
   `typename`(opt) splice-specialization-specifier
 ```
 
+`typename`が先行しない象嵌型指定子は型のみが許容される文脈においてのみ象嵌型指定子として扱われます。
+
+```cpp
+template <std::meta::info R>
+void tfn() {
+  // 型の象嵌ではない
+  typename [:R:]::type m;  // ok、typenameは[:R:]::typeに適用される
+}
+
+struct S {
+  using type = int;
+};
+
+void fn() {
+  [:^^S::type:] *var;           // ng、[:^^S::type:]は象嵌式（型のみが許容される文脈ではない）
+  typename [:^^S::type:] *var;  // ok、int*型の変数宣言（型の象嵌）
+}
+
+using alias = [:^^S::type:];    // ok、型のみが許容される文脈（型の象嵌）
+```
+
+これらの2つの形式においては、内包する象嵌が示すものが型やテンプレートである必要があります
+
+- `typename(opt) splice-specifier`: 象嵌（`splice-specifier`）は、型・クラステンプレート・エイリアステンプレートのいずれかを示す
+- `typename(opt) splice-specialization-specifier`: 象嵌特殊化指定子（`splice-specialization-specifier`）は、クラステンプレートかエイリアステンプレートのどちらかを示す
+
+それぞれの内包する象嵌が示すものを`T`とすると、2つの形式の象嵌はそれぞれ次のものを示します
+
+- `typename(opt) splice-specifier`: `T`
+- `typename(opt) splice-specialization-specifier`: 象嵌特殊化指定子のテンプレート引数リストを`<Args...>`として、`T<Args...>`
+
+象嵌型指定子は、型やテンプレートを指定可能な場所でそれを表現している映象を象嵌するのに使用できます。その際、型か式かあいまいになる場合は`typename`を前に指定します。
+
+```cpp
+constexpr auto r = ^^int;
+
+auto f() -> [:r:] { // ok、関数の戻り値型
+  return 1;
+}
+
+int main() {
+  typename [:r:] n = 0; // ok、変数宣言の型
+}
+```
+
+テンプレートあるいはテンプレート特殊化の象嵌の例
+
+```cpp
+constexpr auto r = ^^std::vector;
+
+int main() {
+  // CTADによるvector<int>宣言
+  typename [:r:] vec1 = {1, 2, 3};
+
+  // 要素型を指定したvector<int>の宣言
+  typename [:r:]<int> vec2 = {1, 2, 3};
+}
+```
+
+その他、`using enum`宣言でも使用できます
+
+```cpp
+enum class E {
+  A, B, C
+};
+
+int main() {
+  using enum [:^^E:]; // ok
+  auto e = A;  // ok
+}
+```
+
+### 型要件
+
+文法的には別の定義ではあるものの見た目は同じ形式をとる型の象嵌として、コンセプト定義時の`requires`節における型要件の指定があります。
+
+```cpp
+template<typename T>
+concept C = requires {
+  typename C::type;     // 入れ子型::typeの要件
+  typename [: T::r :];  // T::rが映象でありその象嵌が型を示す場合に満たされる
+  typename [: T::r :]<int>;  // T::rがZ<int>が型となるようなテンプレートZの映象である場合に満たされる
+};
+```
+
+コンセプトの型要件においては`typename`を省略できません。この場合、`T::r`が映象である必要があり、なおかつその象嵌結果が型を示していないとその要件は満たされず`false`になります。
+
+```cpp
+template<typename T>
+concept C = requires {
+  typename [: T::r :];
+}
+
+struct S {
+  static constexpr std::meta::info r = ^^int;
+};
+
+// ::rが型の映象ではない
+struct B1 {
+  static constexpr std::meta::info r = ^^::;
+};
+
+// ::rがmeta::info型の値ではない
+struct B2 {
+  static constexpr int r = 0;
+};
+
+static_assert(C<S>);
+static_assert(C<B1> == false);
+static_assert(C<B2> == false);
+```
+
 ## 名前空間・スコープの象嵌
 
+```
+splice-scope-specifier:
+  splice-specifier
+  `template`(opt) splice-specialization-specifier
+```
+
+
 ## 名前空間のみが許容される文脈
+
+`[:r:]`の形式（`typename`/`template`が先行せず、`::`が後に続かない）は名前空間のみが許容される文脈に置くことができます。これは象嵌式でも型の象嵌でもありません。
+
+そのような場所の一つは、名前空間エイリアスの宣言です。
+
+```cpp
+namespace A = [:^^std:];  // ok、std名前空間のエイリアスAの宣言
+```
+
+名前空間エイリアス宣言の`=`の右辺には名前空間名を指定しますが、ここに名前空間を表現している映象による象嵌を指定することもできます。
+
+この場合の象嵌はグローバル名前空間以外の名前空間を示すものである必要があります。
+
+```cpp
+namespace NS {
+  int N = 0;
+}
+namespace A = NS;
+
+namespace NG = [:^^:::];    // ng、グローバル名前空間のエイリアスは宣言できない
+namespace OK1 = [:^^A:];    // ok、名前空間NSのエイリアス
+namespace OK2 = [:^^OK1:];  // ok、名前空間NSのエイリアス
+
+OK2::N; // ok
+```
+
+名前空間エイリアスの映象は名前空間の映象とは異なりますが、その象嵌はエイリアス先の名前空間を示すものになります。
+
+名前空間のみが許容される文脈のもう一つは、`using namespace`ディレクティブです。
+
+```cpp
+using namespace [:^^std:];  // ok、using namespace std;
+```
+
+こちらの場合の象嵌もグローバル名前空間以外の名前空間を示すものである必要があります。また、ここでの象嵌は依存するものであってはなりません。
+
+```cpp
+void f() {
+  using namespace [:^^:::]; // ng、グローバル名前空間をusingできない
+}
+
+template<typename T>
+void g() {
+  using namespace [: parent_of(^^T) :]; // ng、テンプレートパラメータに依存している
+}
+```
 
 ## 構文解析に関して
 
