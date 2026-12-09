@@ -1230,6 +1230,74 @@ int main() {
 
 また、このような性質によりコンパイル時専用の値はコンパイル時にのみ存在し、実行時バイナリに残りません。
 
+## テンプレートパラメータへの依存
+
+掬映式はそのオペランドがテンプレートパラメータに依存している場合、テンプレートパラメータに依存した式となります。
+
+ただし、掬映式は値依存（value dependent）になる事はあっても型依存（type dependent）になる事はありません。
+
+### 値依存と型依存
+
+テンプレート内部のある式がテンプレートパラメータに依存しているとき、その式の依存度合いは値依存と型依存の2つに分けられます。すなわち
+
+- 値依存: 式を定数式で評価した結果の定数値がテンプレートパラメータに依存している
+- 型依存: 式の評価結果の型がテンプレートパラメータに依存している
+
+式の定数値あるいは型を計算しようとすると、テンプレートパラメータの具体的な型が必要になる状態の事です。
+
+そして、値依存の式は依存するテンプレートのインスタンス化が発生するまで定数評価が遅延され、型依存の式は依存するテンプレートのインスタンス化が発生するまで型検査が遅延されます。
+
+値依存の式を部分式として依存している式は値依存であり、型依存の式を部分式として依存している式は型依存になります。
+
+### 値依存の掬映式
+
+掬映式そのものは結果が常に`std::meta::info`型になるため、常に型非依存の式です。一方、掬映式の結果の映象が何を表現することになるのかはオペランド次第であるため、値依存になる可能性があります。
+
+```cpp
+template<typename T>
+void f() {
+  constexpr auto r = ^^T;
+  // rの型はstd::meta::info
+  // rの値はT次第
+}
+```
+
+値依存の掬映式の評価は、そのテンプレートがインスタンス化される際まで遅延されます。
+
+より正確には、掬映式は次の場合に値依存です
+
+- `^^ reflection-name`の形式: 次のいずれかの場合
+    - `reflection-name`の名前探索で、テンプレートであるエンティティに対応するスコープに存在している宣言が見つかる
+    - `reflection-name`が依存修飾名
+    - `reflection-name`が依存名前空間名
+    - `reflection-name`がテンプレートパラメータ名
+- `^^ type-id`の形式
+    - `^^ type-id`が依存型（dependent type）である場合
+- `^^ id-expression`の形式
+    - `id-expression`が値依存である場合
+
+直接的あるいは間接的にテンプレートパラメータに依存している場合という大雑把な理解でほとんどの場合に問題ないはずです。
+
+```cpp
+template<typename T>
+struct S {
+  using U = T;
+  T m;
+
+  void f(T a) {
+    // 全て値依存の掬映式
+    ^^T;
+    ^^U;
+    ^^m;
+    ^^std::vector<T>;
+    ^^a;
+    ^^T::A;
+  }
+}
+```
+
+依存名前空間名については後述します。
+
 # アノテーション
 
 アノテーションは、ソースコード上で何らかの宣言に付与してリフレクション機能を通してそれをコンパイル時に取得し読み取ることができるようにする機能です。他の言語ではユーザー定義属性や単に属性として導入されていることがあります。
@@ -5547,7 +5615,7 @@ splice-specialization-specifier:
   splice-specifier < template-argument-list(opt) >
 ```
 
-依存していない（オペランドが値依存ではない、後述）象嵌特殊化指定子はテンプレートを示すものであり、そうでない場合はコンパイルエラーになります。
+テンプレートパラメータに依存していない（後述）象嵌特殊化指定子はテンプレートを示すものであり、そうでない場合はコンパイルエラーになります。
 
 象嵌特殊化指定子の構文解析には少し注意点があり、その中の象嵌（`[:r:]`）に続く`<`がテンプレート引数リストの開始の山かっことみなされるのは次のいずれかの場合です
 
@@ -5902,28 +5970,6 @@ int main() {
 }
 ```
 
-### かっこ？
-
-
-The constant-expression of a template-argument shall not be an unparenthesized splice-expression.
-
-```cpp
-constexpr auto i = e<[:^^h:]>;
-  // error: unparenthesized splice-expression used as template argument
-constexpr auto j = e<([:^^h:])>;  // OK
-```
-
-
-```cpp
-template<auto V>
-constexpr int e = [:V:];
-constexpr int g = 42;
-
-constexpr auto h = ^^g;
-constexpr auto i = e<[:^^h:]>;          // error: unparenthesized splice-expression used as template argument
-constexpr auto j = e<([:^^h:])>;        // OK
-```
-
 ## 型の象嵌
 
 `[:r:]`に`template`が先行せず`::`が後に続かない形式であり、（`typename`が先行しない場合は）型のみが許容される文脈にある場合、その象嵌は型の象嵌（Type Splicing）です。これは象嵌型指定子（splice-type-specifier）と呼ばれ、式ではありません。
@@ -5960,7 +6006,7 @@ using alias = [:^^S::type:];    // ok、型のみが許容される文脈（型�
 これらの2つの形式においては、内包する象嵌が示すものが型やテンプレートである必要があります
 
 - `typename(opt) splice-specifier`: 象嵌（`splice-specifier`）は、型・クラステンプレート・エイリアステンプレートのいずれかを示す
-- `typename(opt) splice-specialization-specifier`: 象嵌特殊化指定子（`splice-specialization-specifier`）は、クラステンプレートかエイリアステンプレートのどちらかを示す
+- `typename(opt) splice-specialization-specifier`: 象嵌特殊化指定子（`splice-specialization-specifier`）内の象嵌（`splice-specifier`）は、クラステンプレートかエイリアステンプレートのどちらかを示す
 
 それぞれの内包する象嵌が示すものを`T`とすると、2つの形式の象嵌はそれぞれ次のものを示します
 
@@ -6048,14 +6094,70 @@ static_assert(C<B1> == false);
 static_assert(C<B2> == false);
 ```
 
-## 名前空間・スコープの象嵌
+`requires`節の中は評価されない文脈ですが、象嵌のオペランドの定数式は評価されます。ただし、その定数式内部かつコンセプト定義の外側で起こるようなエラーはハードエラーになり、コンパイルエラーになります（例えば`consteval`関数呼び出しなど）。
+
+## ネストした名前へのアクセス
+
+`[:r:]`に`::`が続く場合、その象嵌はネストした名前の象嵌です。これは象嵌スコープ指定子（splice-scope-specifier）と呼ばれ、式ではありません。
+
+象嵌スコープ指定子の文法は次のように定義されています
 
 ```
+nested-name-specifier:
+  ...
+  splice-scope-specifier ::
+
 splice-scope-specifier:
   splice-specifier
   `template`(opt) splice-specialization-specifier
 ```
 
+象嵌もしくは象嵌特殊化指定子に`::`が続く場合は象嵌スコープ指定子として解釈されます。特に、`::`が続く場合は他の形式よりもこちらの形式としての解釈が優先されます。
+
+`template(opt) splice-specialization-specifier`の形式においては、`template`を省略可能なのはその前に`typename`が置かれている場合に限ります。
+
+これらの2つの形式においては、内包する象嵌が示すものが型や名前空間である必要があります
+
+- `splice-specifier`: 象嵌（`splice-specifier`）は、クラス型・列挙型・名前空間のいずれかを示す
+- `template(opt) splice-specialization-specifier`: 象嵌特殊化指定子（`splice-specialization-specifier`）内の象嵌（`splice-specifier`）は、クラステンプレートかエイリアステンプレートのどちらかを示す
+    - そのテンプレートを`T`、象嵌特殊化指定子のテンプレート引数リストを`<Args...>`とすると、`T<Args...>`は次のいずれか
+        - クラス型または列挙型となるクラステンプレートの特殊化
+        - エイリアステンプレートの特殊化
+
+2つの形式の象嵌はそれぞれ次のものを示します
+
+- `splice-specifier`: 象嵌が示すクラス型・列挙型・名前空間
+- `template(opt) splice-specialization-specifier`: `T<Args...>`の元となるエンティティ
+
+象嵌スコープ指定子は、映象が表現しているものにネストしているものにアクセスする際に使用できます。`std::meta::members_of`などを駆使すれば映象の状態でアクセスすることもできなくはないですが、アクセスするものとしたい場所が決まっている場合はこちらの象嵌を使用するのが簡単です。
+
+```cpp
+template <int V>
+struct S {
+  static constexpr int s = V;
+  using type = int;
+};
+
+int v1 = [:^^S<1>:]::s;           // ok
+int v2 = template [:^^S:]<2>::s;  // ok、templateは象嵌スコープ指定子の一部
+
+typename [:^^S:]<3>::type v3 = 3; // ok、typenameは::typeに適用されている
+template [:^^S:]<3>::type v4 = 4; // ok、templateは象嵌スコープ指定子の一部
+
+typename template [:^^S:]<3>::type v5 = 5;  // ok、v3と同じ
+
+[:^^S:]<3>::type v6 = 6;  // ng、<は比較演算子
+```
+
+列挙型の例
+
+```cpp
+enum class E {
+  A, B, C
+};
+
+E e = [:^^E:]::A; // ok
+```
 
 ## 名前空間のみが許容される文脈
 
@@ -6092,7 +6194,7 @@ OK2::N; // ok
 using namespace [:^^std:];  // ok、using namespace std;
 ```
 
-こちらの場合の象嵌もグローバル名前空間以外の名前空間を示すものである必要があります。また、ここでの象嵌は依存するものであってはなりません。
+こちらの場合の象嵌もグローバル名前空間以外の名前空間を示すものである必要があります。また、ここでの象嵌はテンプレートパラメータに依存するもの（後述）であってはなりません。
 
 ```cpp
 void f() {
@@ -6105,18 +6207,189 @@ void g() {
 }
 ```
 
-## 構文解析に関して
+## `template`と`typename`
 
+象嵌における`template`と`typename`の指定は、その形式によらず象嵌が何を示すものなのかについてのコンパイラ向けの注釈であり、これまでのテンプレートの依存名に対する`template`/`typename`の用法と意味合いは変わりません。
 
-A splice-specifier or splice-specialization-specifier that is not followed by :: is never interpreted as part of a splice-scope-specifier. The keyword template may only be omitted from the form templateopt splice-specialization-specifier :: when the splice-specialization-specifier is preceded by typename.
+- `typename [:r:]`: `[:r:]`が型を示すことを指示する
+- `template [:r:]`: `[:r:]`がテンプレートを示すことを指示する
 
-## 値依存
+これにより、`typename [:r:]`は型と式が曖昧になる文脈で型であることが確定し、`template [:r:]<Args...>`のように続く`<`を構文解析においてテンプレート引数リストの開始として特別扱いすることができます。
 
-Dependent splice specifiers [temp.dep.splice]
+基本的にこの理解で問題ないのですが、若干そこから外れる場合もあります
 
-Dependent namespaces [temp.dep.namespace]
+- コンセプトの型制約: `typename`が必須であり、意味が異なる
+- 象嵌スコープ指定子における`typename`: `typename template[: r :]<Args...>::T`では、`typename`は象嵌にかかっていないが、`typename`があると`template`を省略できる
+- CTADにおけるプレースホルダ型として扱われるかどうか
+
+最後のCTADのプレースホルダ型として扱われるかどうかは、`template`と`typename`で変化します。
+
+```cpp
+constexpr auto r = ^^std::vector;
+
+int main() {
+  // CTADによるvector<int>宣言
+  typename [:r:] vec1 = {1, 2, 3};  // ok
+  template [:r:] vec2 = {1, 2, 3};  // ng
+}
+```
+
+`template [:r:]`は`[:r:]`を型ではなくテンプレートとして扱うことを指示するものであるため、象嵌結果はCTADにおけるプレースホルダ型として扱われず、CTADできません。
+
+### テンプレート引数リストにおける注意点
+
+テンプレート引数に渡すものを象嵌で指定することはできますが、テンプレート引数リストは型と式（定数テンプレートパラメータ、NTTP）の両方を渡すことができるため追加の制約があります。
+
+- 型を渡す場合: `typename`が必須
+- 値を渡す場合: かっこで囲む
+- テンプレートを渡す場合: `🤔`
+
+```cpp
+using V1 = std::vector<[:^^int:]>;          // ng
+using V2 = std::vector<typename [:^^int:]>; // ok
+```
+
+```cpp
+template<auto V>
+struct S {};
+
+constexpr int N = 10;
+
+using T1 = S<[:^^N:]>;    // ng
+using T2 = S<([:^^N:])>;  // ok
+
+template<typename T>
+struct C {
+  static constexpr int N = 20;
+};
+
+using T3 = S<(template [:^^C:]<int>::N)>;  // ok
+```
+
+すなわち、テンプレート引数リストにおいては式を区別するための注釈として`()`が必要になります。`T3`の例を見るとその必要性を察することができるのではないかと思います。
+
+なお、テンプレートの映象を象嵌してテンプレートテンプレートパラメータに渡すことはできません。
+
+```cpp
+template<template<typename T> typename TT>
+struct S{};
+
+template<typename T>
+struct C{};
+
+using T1 = S<C>;                // ok
+using T2 = S<[:^^C:]>;          // ng
+using T3 = S<template [:^^C:]>; // ng
+using T4 = S<typename [:^^C:]>; // ng
+```
+
+象嵌でこれを行う方法はありませんが、`std::meta::substitute()`を使用すれば同等の事を行えます。
+
+```cpp
+using std::meta;
+
+using T = [:substitute(^^S, {^^C}):]; // ok、S<C>と等価
+```
+
+## テンプレートパラメータへの依存
+
+象嵌はそのオペランドの定数式が値依存である場合に、象嵌そのものもテンプレートパラメータ依存になります。
+
+象嵌特殊化指定子の場合、象嵌がテンプレートパラメータ依存である場合に加えて、テンプレート引数リスト内のいずれかがテンプレートパラメータ依存である場合もテンプレートパラメータ依存になります。
+
+象嵌式、型の象嵌、象嵌スコープ指定子などは、内包する象嵌（象嵌特殊化指定子）がテンプレートパラメータ依存である場合にテンプレートパラメータ依存になります。特に象嵌式の場合、その象嵌がテンプレートパラメータ依存であれば型依存であり値依存の式になります。
+
+テンプレートパラメータ依存である象嵌は、対応するテンプレートがインスタンス化される際に処理されます。象嵌スコープ指定子の場合、関連する名前の探索もインスタンス化時まで遅延されます。
+
+```cpp
+template<auto T, auto NS>
+void fn() {
+  // [:T:]はテンプレートパラメータ依存の象嵌であり
+  // [:T:]<1>もまたテンプレートパラメータ依存の象嵌特殊化指定子
+  using A = [:T:]<1>;
+
+  // [:NS:]はテンプレートパラメータ依存の象嵌
+  // [:NS:]::もテンプレートパラメータ依存の象嵌スコープ指定子
+  using B = [:NS:]::template TCls<1>;
+}
+
+namespace N {
+  template <auto V>
+  struct TCls { 
+    static constexpr int v = V;
+  };
+}
+
+int main() {
+  fn<^^N::TCls, ^^N>(); // ok
+}
+```
+```cpp
+template<template<class> class X>
+struct S {
+  // テンプレートパラメータ依存のメンバ宣言
+  [:^^X:]<int, float> m;
+};
+
+template<class>
+struct V1 {};
+
+template<class, class = int>
+struct V2 {};
+
+S<V1> s1; // ng、テンプレートパラメータの数が合わない
+S<V2> s2; // ok
+```
+
+### 依存名前空間
+
+名前空間エイリアスは、それを導入する名前空間エイリアス定義において次のいずれかの場合に依存名前空間エイリアスとなります
+
+- 修飾名前空間指定が依存修飾名
+- 象嵌がテンプレートパラメータ依存
+
+名前空間名は、それが依存名前空間エイリアスを指すものである場合に依存名前空間になります。
+
+依存名前空間や依存名前空間エイリアスを介したスコープ解決においては、関連する名前の探索は対応するテンプレートのインスタンス化時まで遅延されます。
+
+```cpp
+template<std::meta::info R>
+int fn() {
+  // [:R:]はテンプレートパラメータ依存の象嵌
+  namespace Alias = [:R:];
+
+  // Aliaseは依存名前空間エイリアス
+  return typename Alias::T{};
+}
+
+namespace NS {
+  using T = int;
+}
+
+int a = fn<^^NS>(); // ok
+```
+
+テンプレートパラメータに依存しうるような名前空間やそのエイリアスというのはこれまで存在しなかったのですが、映象とそれを用いた象嵌が名前空間エイリアス定義を行えるためC++26からは発生しうるものになります。
+
+前述のように、`using namespace`ディレクティブにおいては対象の名前空間の指定として象嵌を使用できるものの、それがテンプレートパラメータ依存であることは禁止されています。加えて、依存する名前空間あるいは依存する名前空間エイリアスを`using namespace`ディレクティブで使用することもできません。
+
+```cpp
+template<std::meta::info R>
+void fn() {
+  namespace Alias = [:R:];  // ok
+  using namespace Alias;  // ng
+}
+```
 
 ## アドレス
+
+## スプライスの制限
+
+- コンストラクタリフレクションのスプライス
+- スプライスによる名前空間の定義
+- `using enum`/`usin namespace`でのスプライスの使用
+- テンプレートパラメータ宣言での使用
+- 指示付き初期化における指示子としての使用
 
 ## memo
 
@@ -6138,14 +6411,6 @@ A splice-expression is value-dependent if its splice-specifier or splice-special
 
 12.2.3 [over.match.viable] Viable functions
 　オーバーロードの解決に関して
-
-## スプライスの制限
-
-- コンストラクタリフレクションのスプライス
-- スプライスによる名前空間の定義
-- `using enum`/`usin namespace`でのスプライスの使用
-- テンプレートパラメータ宣言での使用
-- 指示付き初期化における指示子としての使用
 
 # リフレクション機能によるメタプログラミングを支援する言語機能
 
