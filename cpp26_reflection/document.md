@@ -7254,7 +7254,6 @@ consteval {
 
 4章で紹介したメタ関数の中にはデータメンバ記述を表現する映象に対してそれに応じた動作をするものがあります
 
-- `meta::is_data_member_spec()`: `true`を返す
 - `meta::type_of()`: `T`の映象を返す
 - `meta::has_identifier()`: `N`が空でなければ`true`を返す
 - `meta::identifier_of()`、`meta::u8identifier_of()`: `N`が空でなければ`N`の文字列
@@ -7804,7 +7803,432 @@ consteval {
 
 \clearpage
 
-# 実践例
+# 使用例
+
+ここではリフレクション機能の実際の使用例をいくつかおいておきます。これらは主にP2996R13で例示されているものであり、そちらにより多数の例があります。
+
+この章でも、コードの先頭で`using namespace std::meta`しているものとしてコード例での`std::meta::`を省略します。
+
+## 列挙型の文字列化
+
+リフレクション機能と言えば定番の列挙型の列挙値をその列挙値名文字列に変換する処理です。
+
+```cpp
+template<typename E, bool Enumerable = is_enumerable_type(^^E)>
+  requires std::is_enum_v<E>
+constexpr std::string_view enum_to_string(E value) {
+  if constexpr (Enumerable) {
+    template for (constexpr auto e : std::define_static_array(enumerators_of(^^E)))
+    {
+      if (value == [:e:]) {
+        return identifier_of(e);
+      }
+    }
+  }
+
+  return "<unnamed>";
+}
+
+enum class Color : int {
+  red, green, blue
+};
+
+int main() {
+  static_assert(enum_to_string(Color::red) == "red");
+  static_assert(enum_to_string(Color(42)) == "<unnamed>");
+
+  std::println("Color 0: {}", enum_to_string(Color(0)));
+}
+```
+```
+Color 0: red
+```
+
+定数テンプレートパラメータ`Enumerable`は、`E`がその評価コンテキストにおいて列挙可能でない、すなわちまだ定義されていない場合を検出するためのものです。これが無いと、そのような型に対して`std::meta::enumerators_of()`がエラーになります。
+
+```cpp
+int main() {
+  enum Color : int;
+  static_assert(enum_to_string(Color(0)) == "<unnamed>");
+  std::println("Color 0: {}", enum_to_string(Color(0)));
+}
+```
+```
+Color 0: <unnamed>
+```
+
+展開文によるこの処理は列挙型の列挙子の数`N`に対して`N`回の比較が発生します。例えば`std::map`を使用することで`O(logN)`の計算量に抑えることができます。
+
+```cpp
+template<typename E, bool Enumerable = is_enumerable_type(^^E)>
+  requires std::is_enum_v<E>
+constexpr std::string_view enum_to_string(E value) {
+  if constexpr (Enumerable) {
+    constexpr auto enumerators = enumerators_of(^^E)
+             | std::views::transform([](info e){
+                 return std::pair<E, std::string_view>(extract<E>(e), identifier_of(e));
+               })
+             | std::ranges::to<std::map>();
+
+    auto it = enumerators.find(value);
+    if (it == enumerators.end()) {
+      return "<unnamed>";
+    } else {
+      return it->second;
+    }
+  }
+
+  return "<unnamed>";
+}
+```
+
+C++26からはすべての標準コンテナが定数式で使用可能になるので、コンパイル時の処理に`std::map`を使用できます。
+
+## ビットマスク列挙型の演算子自動実装
+
+これはP4313（本書執筆時点ではP4313R1）で提案されている機能で、ビットマスク列挙型の定義において特定のアノテーションを付与することで、ビット操作演算子オーバーロードを自動実装するものです。
+
+```cpp
+enum class [[=std::bitmask_type]] Permission {
+  None    = 0,
+  Read    = 1 << 0,
+  Write   = 1 << 1,
+  Execute = 1 << 2,
+};
+
+int main () {
+  // Combine permissions
+  Permission user_perms = Permission::Read | Permission::Write | Permission::Execute;
+
+  if ((user_perms & Permission::Read) == Permission::Read) {
+    std::println("Can read")
+  }
+
+  Permission can_read_and_write = Permission::Read | Permission::Write;
+  if ((user_perms & can_read_and_write) == can_read_and_write) {
+    std::println("Can read and write")
+  }
+}
+```
+
+提案文書には参照実装が記載されています。
+
+```cpp{style=cppstddecl}
+namespace std {
+  inline constexpr struct BitmaskType {} bitmask_type;
+
+  template <typename T>
+  concept BitmaskTypeLike =
+      std::is_enum_v<T> and
+      (!meta::annotations_of_with_type(^^T, meta::type_of(^^bitmask_type)).empty());
+}
+
+template <std::BitmaskTypeLike T>
+constexpr T operator|(T lhs, T rhs) {
+  return static_cast<T>(std::to_underlying(lhs) | std::to_underlying(rhs));
+}
+
+template <std::BitmaskTypeLike T>
+constexpr T operator&(T lhs, T rhs) {
+  return static_cast<T>(std::to_underlying(lhs) & std::to_underlying(rhs));
+}
+
+template <std::BitmaskTypeLike T>
+constexpr T operator^(T lhs, T rhs) {
+  return static_cast<T>(std::to_underlying(lhs) ^ std::to_underlying(rhs));
+}
+
+template <std::BitmaskTypeLike T> constexpr T operator~(T lhs) {
+  return static_cast<T>(~std::to_underlying(lhs));
+}
+
+template <std::BitmaskTypeLike T>
+constexpr T& operator|=(T &lhs, T rhs) {
+  lhs = lhs | rhs;
+  return lhs;
+}
+
+template <std::BitmaskTypeLike T>
+constexpr T& operator&=(T &lhs, T rhs) {
+  lhs = lhs & rhs;
+  return lhs;
+}
+
+template <std::BitmaskTypeLike T>
+constexpr T& operator^=(T &lhs, T rhs) {
+  lhs = lhs ^ rhs;
+  return lhs;
+}
+```
+
+グローバル名前空間に定義しておいた演算子オーバーロードを`BitmaskTypeLike`コンセプトで制約することでアノテーションがなされている型でのみ利用可能にしています。
+
+コンセプト`BitmaskTypeLike<T>`では、`T`に付与されているアノテーションに`BitmaskType`型の値を持つものがあれば`true`を返す事で特定のアノテーションが付与されているかどうかをチェックしています。
+
+C++29に入るかは未確定ですが、アノテーションを活用する良い例になっています。
+
+## メンバへのインデックスアクセス
+
+```cpp
+struct S {
+  int i;
+  int j;
+};
+
+consteval auto member_number(int n) {
+  auto ctx = access_context::current();
+  return nonstatic_data_members_of(^^S, ctx)[n];
+}
+
+int main() {
+  S s{0, 0};
+  s.[:member_number(1):] = 42;  // s.j = 42 と等価
+
+  std::println("{{ {}, {} }}", s.i, s.j);
+}
+```
+```
+{ 0, 42 }
+```
+
+メンバ変数の数以上のインデックスによるアクセスは、コンパイル時の`std::vector`の範囲外アクセスとしてコンパイルエラーになります。
+
+```cpp
+  s.[:member_number(5):] = 42;  // ng
+```
+
+## tuple/varinatの実装
+
+`std::tuple`は任意の型を任意の個数受け取って内部に保持する型ですが、これは素直に実装することが難しく（パラメータパックを展開して直接メンバ宣言できないため）、実際は継承を駆使した複雑な実装が行われています。
+
+C++26静的リフレクション機能を用いることでより単純な実装が可能になります。
+
+```cpp
+template<typename... Ts>
+struct Tuple {
+  // 保存先の型
+  struct storage;
+  consteval {
+    const auto dmds
+      = std::vector{^^Ts...}
+      | std::views::enumerate
+      | std::views::transform([](auto elem) {
+        const auto [i, type_r] = elem;
+        const auto name = "m_" + std::to_string(i);
+
+        return data_member_spec(type_r, { .name = name });
+      });
+
+    // storage型の作成
+    define_aggregate(^^storage, dmds);
+  }
+
+  // 要素の保存先
+  storage data;
+
+  // コンストラクタ
+  Tuple(): data{} {}
+  Tuple(const Ts&... vs): data{ vs... } {}
+};
+
+using test = Tuple<int, double>;  // ok
+```
+
+このようにすることでメンバの`data`に`Ts...`の要素を保持させることができます。
+
+このようなtuple実装に対するタプルプロトコルの実装もリフレクション機能を使用して実装可能です。
+
+```cpp
+// std::tuple_size特殊化
+template<typename... Ts>
+struct std::tuple_size<Tuple<Ts...>>: public integral_constant<size_t, sizeof...(Ts)> {};
+
+// std::tuple_element特殊化
+template<std::size_t I, typename... Ts>
+struct std::tuple_element<I, Tuple<Ts...>> {
+  static constexpr std::array types = {^^Ts...};
+  using type = [: types[I] :];
+};
+
+// get<I>(t)の実装
+
+consteval info get_nth_field(info r, std::size_t n) {
+  return nonstatic_data_members_of(r, access_context::current())[n];
+}
+
+template<std::size_t I, typename... Ts>
+constexpr auto get(Tuple<Ts...> &t) noexcept -> std::tuple_element_t<I, Tuple<Ts...>>& {
+  return t.data.[:get_nth_field(^^decltype(t.data), I):];
+}
+```
+
+`get_nth_field()`は前の例の`member_number()`と同じ事をしていて、`get<I>()`で与えられたインデックス`I`を使用することでメンバ名を使用せずにアクセスしています。
+
+```cpp
+int main() {
+  Tuple<int, double> tup{10, 2.0};
+  std::println("{}, {}", get<0>(tup), get<1>(tup));
+}
+```
+```
+10, 2
+```
+
+`std::variant`も、保存先が`union`になっただけで`std::tuple`と同じような実装の問題を抱えていますが。こちらも近しいアプローチでリフレクション機能によって実装できるようになります。
+
+```cpp
+template<typename... Ts>
+struct Variant {
+  // 保存先の型
+  union storage;  // 👈 unionになっただけ
+  consteval {
+    const auto dmds
+      = std::vector{^^Ts...}
+      | std::views::enumerate
+      | std::views::transform([](auto elem) {
+        const auto [i, type_r] = elem;
+        const auto name = "m_" + std::to_string(i);
+
+        return data_member_spec(type_r, { .name = name });
+      });
+
+    // storage型の作成
+    define_aggregate(^^storage, dmds);
+  }
+
+  // タグ
+  std::size_t tag_index;
+  // 要素の保存先
+  storage data;
+
+  // コンストラクタ
+  template <size_t I, class... Args>
+  Variant(std::in_place_index_t<I>, Args&&... args)
+    :tag_index{I}
+  {
+    constexpr auto r = get_nth_field(^^storage, I);
+    std::construct_at(std::addressof(data.[:r:]), std::forward<Args>(args)...);
+  }
+};
+
+// std::get_if()のようなアクセサ
+template<std::size_t I, typename... Ts>
+auto* get_if(Variant<Ts...>& var) {
+  constexpr auto r = get_nth_field(^^decltype(var.data), I);
+  using PTI = [:add_pointer(type_of(r)):];
+
+  if (var.tag_index == I) {
+    return std::addressof(var.data.[:r:]);
+  } else {
+    return PTI{nullptr};
+  }
+}
+
+int main() {
+  Variant<int, double> var{ std::in_place_index<1>, 3.14 }; // ok
+
+  std::println("{}", *get_if<1>(var));
+}
+```
+```
+3.14
+```
+
+## 万能フォーマッター
+
+任意のクラス型に対して適用可能な`std::formatter`実装です。
+
+```cpp
+struct universal_formatter {
+  constexpr auto parse(auto& ctx) { return ctx.begin(); }
+
+  template <typename T>
+  auto format(const T& t, auto& ctx) const {
+    // Tのクラス名の出力
+    auto out = std::format_to(ctx.out(), "{}{{", has_identifier(^^T) ? identifier_of(^^T)
+                                                                      : "(unnamed-type)");
+
+    // 各サブオブジェクト毎に区切り文字", "を挿入するもの
+    auto delim = [&, first=true]() mutable {
+      if (!first) {
+        *out++ = ',';
+        *out++ = ' ';
+      }
+      first = false;
+    };
+
+    constexpr auto ac = access_context::unchecked();
+
+    // 基底クラスの再帰フォーマット
+    template for (constexpr auto base : std::define_static_array(bases_of(^^T, ac))) {
+      delim();
+      out = std::format_to(out, "{}", (typename [: type_of(base) :] const&)(t));
+    }
+
+    // 現在のクラスTの直接のメンバの出力
+    template for (constexpr auto mem :
+                  std::define_static_array(nonstatic_data_members_of(^^T, ac))) {
+      delim();
+      std::string_view mem_label = has_identifier(mem) ? identifier_of(mem)
+                                                       : "(unnamed-member)";
+      out = std::format_to(out, ".{}={}", mem_label, t.[:mem:]);
+    }
+
+    // 現在のクラスフォーマットの末尾の閉じ}
+    *out++ = '}';
+    return out;
+  }
+};
+
+// format対象の型
+struct B { int m0 = 0; };
+struct X { int m1 = 1; };
+struct Y { int m2 = 2; };
+class Z : public X, private Y { int m3 = 3; int m4 = 4; };
+
+// std::formatter特殊化定義
+template<>
+struct std::formatter<B> : universal_formatter { };
+template<>
+struct std::formatter<X> : universal_formatter { };
+template<>
+struct std::formatter<Y> : universal_formatter { };
+template<>
+struct std::formatter<Z> : universal_formatter { };
+
+int main() {
+  std::println("{}", Z());
+}
+```
+```
+Z{X{.m1=1}, Y{.m2=2}, .m3=3, .m4=4}
+```
+
+## コマンドライン引数パーサー
+
+実装は長くなるので割愛しますが、Rustのclapというコマンドライン引数パーサーライブラリとかなり近い使用感のコマンドライン引数パーサーを実装することができます。
+
+```cpp
+struct Args {
+  [[=clap::Help("Name of the person to greet")]]
+  [[=clap::Short, =clap::Long]]
+  std::string name;
+
+  [[=clap::Help("Number of times to greet")]]
+  [[=clap::Short, =clap::Long]]
+  int count = 1;
+};
+
+int main(int argc, char** argv) {
+  Args args = clap::parse<Args>(argc, argv);
+
+  for (int i = 0; i < args.count; ++i) {
+    std::cout << "Hello " << args.name << '\n';
+  }
+}
+```
+
+これはアノテーションの提案文書であるP3394R4に簡単な解説と実装へのリンクがあります。C++26静的リフレクション機能の範囲で実装可能なはずなので、どのように実装されているかを考えてみるのもいいかもしれません。
 
 \clearpage
 
