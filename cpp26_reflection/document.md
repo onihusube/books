@@ -78,7 +78,7 @@ C++26 静的リフレクションにおいては、リフレクション（refle
 
 1. 機能としてのリフレクション: （静的）リフレクション機能
 2. 操作としてのリフレクション: 掬映（きくえい）、掬映操作、掬映演算子
-3. 値としてのリフレクション: 映象（えいしょう）、`int`の映象、映象値
+3. 値としてのリフレクション: 映象（えいしょう）、`int`の映象、映象の値
 
 まず、掬映という言葉は「掬水月在手」という句から着想を得たものです。これは、中国・唐代の詩人である于良史（うりょうし）の五言律詩『春山夜月（しゅんざんやげつ）』の一節（承句）で、日本語に直すと「水を掬すれば月手に在り、花を弄すれば香衣に満つ」となります。
 
@@ -86,11 +86,17 @@ C++26 静的リフレクションにおいては、リフレクション（refle
 
 ここから掬を貰い、月ではなくリフレクション操作としてのイメージ・語感から来る鏡映という言葉と合わせて、掬映としました。
 
-水面に映る月を手元に掬い取って得る有様が、リフレクションという操作に非常にマッチしていると考えています。
+水面に映る月を手元に掬い取って得る有様が、物理的な構文要素を論理的なプログラム世界に持ち上げる（`^^`）リフレクションという操作に非常にマッチしていると考えています。
 
 映象については、値としてのリフレクション値が鏡像、象、ソースコード構成要素を象るものであることなどと、掬映との対応から映象としました。
 
-象嵌
+C++26 静的リフレクション機能にはもう一つスプライス（splicer, splicing）という重要な機能があります。これはリフレクションの値（映象）をソースコード要素に戻してコードに埋め込むものです。
+
+こちらはそのままカタカナ語としてスプライスとしても曖昧さの問題などはないのですが、本書ではスプライスという言葉に象嵌（ぞうがん）という訳語を当てています。
+
+これは、スプライスの行うことやそのありようと象嵌という言葉が個人的にあまりにもマッチしていたことと、掬映・映象・象嵌と3つの主要な要素の関係が漢字の熟語として綺麗に繋がるためです。
+
+本書意外では現時点で使用されていない用語なので慣れるまでは戸惑うかもしれませんが、慣れると違和感が無くなるのではないかと思います。
 
 ## 注意など
 
@@ -234,15 +240,15 @@ reflect-expression:
 ^^std::list; // ok、オペランドはstd::list
 ^^a++;       // ng、^^aに続く++としてパースされる
 ^^p->m;      // ng、^^pに続く->mとしてパースされる
-^^f();       // fが型名なら（関数名ではない）ならok
+^^f();       // fが型名（関数名ではない）ならok
 ^^!a;        // ng、受理する文法がない
-^^a == b;    // (^^a) == bとしてパースされる（bが映象ならok
+^^a == b;    // (^^a) == bとしてパースされる（bが映象ならok）
 ^^^^a;       // ng、受理する文法がない
 ```
 
 前述のように`^^`のオペランドを直接かっこでくくることはできません。
 
-このように、掬映演算子の結合と優先順位はそのほかの演算子におけるそれとは少し異なる挙動を取ります。これは式の掬映を防止するための規則であり、C++26時点では式の掬映に関する仕様を確定させないための措置です（それが何を表しどういう意味を持つべきかは29以降の検討事項）。
+このように、掬映演算子の結合と優先順位はそのほかの演算子におけるそれとは少し異なる挙動を取ります。これは式の掬映を防止するための規則であり、C++26時点では式の掬映に関する仕様を確定させないための措置です（それが何を表しどういう意味を持つべきかはC++29以降の検討事項）。
 
 掬映式（`reflect-expression`）のパースに関しては最長一致であり、`reflect-expression`を構成しうる可能な限り長い文字列をパースします。
 
@@ -433,7 +439,7 @@ consteval void example() {
 }
 ```
 
-型を指定したコンセプト名はここの形式では受理できず（`identifier`で終わる必要があるため）別の形式（`^^ type-id`）で受理されますが、それは型名ではなく式であるため掬映式のオペランドとして不適格になります。
+型を指定したコンセプト名はこの形式では受理できず（`identifier`で終わる必要があるため）別の形式（`^^ type-id`）で受理されますが、それは型名ではなく式であるため掬映式のオペランドとして不適格になります。
 
 ```cpp
 consteval void example() {
@@ -450,7 +456,7 @@ consteval void example() {
     2. それ以外の場合、注入されたクラス名を型名として解釈した時に曖昧でなければ、掬映式の結果はその注入されたクラス名が指定するクラステンプレートの特殊化を表現する映象
 2. 名前探索によってオーバーロード集合が見つかった場合
     - そのオーバーロード集合には単一の関数テンプレート`F`の宣言のみが含まれている必要があり、その場合は掬映式の結果は`F`を表現する映象
-3. 名前探索によってクラステンプレート/変数テンプレート/エイリアステンプレートのいいずれかが見つかった場合
+3. 名前探索によってクラステンプレート/変数テンプレート/エイリアステンプレートのいずれかが見つかった場合
     - 掬映式の結果はそのテンプレートを表現する映象
 
 なお、名前探索によって部分的特殊化や明示的特殊化が見つかることはありません。
@@ -501,10 +507,10 @@ consteval void example() {
 
 ```cpp
 consteval void example() {
-  auto r1 = ^^std::vector;        // ok、クラステンプレートfの映象
+  auto r1 = ^^std::vector;        // ok、クラステンプレートの映象
   auto r2 = ^^std::is_void_v;     // ok、変数テンプレートの映象
   auto r3 = ^^std::pmr::vector;   // ok、エイリアステンプレートの映象
-  auto r3 = ^^S<int>::template f; // ok、メンバ関数テンプレートの映象
+  auto r4 = ^^S<int>::template f; // ok、メンバ関数テンプレートの映象
 }
 ```
 
@@ -530,7 +536,7 @@ consteval void example() {
 
 名前探索によって型エイリアスが見つかった場合、掬映式の結果は次のようになります
 
-1. 見つかった宣言のいずれかがテンプレートパラメータ`T`である場合、`T`の基礎エンティティを表現する詠唱
+1. 見つかった宣言のいずれかがテンプレートパラメータ`T`である場合、`T`の基礎エンティティを表現する映象
 2. それ以外の場合、名前探索で見つかった全ての宣言のターゲットスコープが同一であるなら、その型エイリアスを表現する映象
 
 型エイリアスの掬映は、エイリアス先の型ではなく型エイリアスそのものを表す映象を取得します。
@@ -632,12 +638,12 @@ consteval void example() {
 
 この形式の掬映式は型名に対する映象を取得します。
 
-`type-id`は以前からある文法規則でそこそこ複雑なのでここでは深堀しませんが、CV修飾付きの型名（基本型やクラス型、関数型、配列型、各種ポインタ型など）にマッチする文法です。
+`type-id`は以前からある文法規則でそこそこ複雑なのでここでは深掘りしませんが、CV修飾付きの型名（基本型やクラス型、関数型、配列型、各種ポインタ型など）にマッチする文法です。
 
 この形式の掬映式の結果は、`type-id`に指定されているものの種類によって次のようになります
 
 1. `type-id`がプレースホルダ型の場合、不適格
-2. `type-id`が`nested-name-specifier(opt) template(opt) simple-template-id`という形式であり、その末尾の名前がエイリアステンプレートを指す場合、その型エイリアの映象
+2. `type-id`が`nested-name-specifier(opt) template(opt) simple-template-id`という形式であり、その末尾の名前がエイリアステンプレートを指す場合、その型エイリアスの映象
 3. それ以外の場合、`type-id`が指定する型の映象
 
 1のプレースホルダ型というのは`auto`や`decltype(auto)`などの事で、`^^auto`などはコンパイルエラーになります。
@@ -653,7 +659,7 @@ namespace N {
 consteval void example() {
   auto r1 = ^^N::Vec<int>;  // ok、型エイリアスの映象
   auto r2 = ^^N::Vec;       // ok、エイリアステンプレートの映象
-  auto r3 = ^^N::template Vec<int>;  // ok、
+  auto r3 = ^^N::template Vec<int>;  // ok、型エイリアスの映象
 }
 ```
 
@@ -938,8 +944,8 @@ static_assert(constant_of(^^i) == constant_of(^^j));  // 値は同じ
 ```cpp
 int i = 42, j = 42;
 
-static_assert(reflect_object(i) == reflect_constant(i));
-static_assert(reflect_object(i) != reflect_constant(j));
+static_assert(reflect_object(i) == reflect_object(i));
+static_assert(reflect_object(i) != reflect_object(j));
 static_assert(reflect_object(i) != ^^i);  // 変数の映象とオブジェクトの映象は異なる
 ```
 
@@ -1083,7 +1089,7 @@ constexpr auto r21 =
 2. 左辺値参照型
     - ただし、`std::meta::info`は参照を保持できない
 3. 次の条件を満たすクラス型
-    - 全ての基底クラス及び非静的メンバ変数が`public`かつ`mutable`、かつ
+    - 全ての基底クラス及び非静的メンバ変数が`public`かつ非`mutable`、かつ
     - 全ての基底クラス及び非静的メンバ変数が構造的な型、もしくは構造的な型の配列
 4. 一部の標準ライブラリ型
     - `std::string_view`
@@ -1143,10 +1149,10 @@ std::string name1 = identifier_of(^^S);             // ok、ADL
 
 コンパイル時専用の値は次のいずれかです
 
-- 空ではない映象の値
-- `consteval`関数へのポインタ
-- 即値オブジェクトへのポインタ
-- 3、4の末尾の先（past the end）を指すポインタ
+1. 空ではない映象の値
+2. `consteval`関数へのポインタ
+3. 即値オブジェクトへのポインタ
+4. 2、3の末尾の先（past the end）を指すポインタ
 
 即値オブジェクト（immediate object）とは、そのオブジェクト内に次のいずれかが含まれているものです
 
@@ -1293,7 +1299,7 @@ struct S {
     ^^a;
     ^^T::A;
   }
-}
+};
 ```
 
 依存名前空間名については後述します。
@@ -1631,7 +1637,7 @@ static_assert(annotations_of(^^x<0>) != annotations_of(^^x<1>));
 
 「同じアノテーション」の定義は難しいですが、基本的にはあるアノテーション指定（`[[=expr]]`）によるアノテーションと同じアノテーションになるのは同じアノテーション指定によるもののみで、テンプレートの場合は同じアノテーション指定によるアノテーションでもインスタンス化毎に異なるアノテーションになります。
 
-また、アノテーションにはほぼ任意の式を指定することができますが、これはテンプレートにおいて直接的なコンテキスト（immediate context）とみなされず、SFIINAEの対象になりません。
+また、アノテーションにはほぼ任意の式を指定することができますが、これはテンプレートにおいて直接的なコンテキスト（immediate context）とみなされず、SFINAEの対象になりません。
 
 ```cpp
 template<class T>
@@ -1660,13 +1666,13 @@ void g() {
 
 メタ関数の中には関数の仕様としてエラーを報告するものがあります。典型的には引数の`meta::info`が表現するものが必要なものと異なる場合です。
 
-例えばここまで出てきた例の中だと、宣言の映象からアノテーションを取得する`meta::annotations_of()`は引数に取る映象がアノテーションを付与できるものを表現している必要があり、そうでない場合（コンセプトや構造化束縛ばど）はエラーになると説明していました。
+例えばここまで出てきた例の中だと、宣言の映象からアノテーションを取得する`meta::annotations_of()`は引数に取る映象がアノテーションを付与できるものを表現している必要があり、そうでない場合（コンセプトや構造化束縛など）はエラーになると説明していました。
 
 ```cpp
 annotations_of(^^std::integral);  // ng、コンセプトはアノテーションを付与できない
 ```
 
-このような場合のメタ関数のエラー報告は例外を使用して行われます。このために、C++26では例外送出（`throw`式）と補足（`try`-`catch`）の定数式対応が行われています。
+このような場合のメタ関数のエラー報告は例外を使用して行われます。このために、C++26では例外送出（`throw`式）と捕捉（`try`-`catch`）の定数式対応が行われています。
 
 したがって、メタ関数のエラーは`try`-`catch`でハンドルすることができます。
 
@@ -1685,9 +1691,9 @@ consteval bool example() {
 static_assert(example()); // ok、trueを返す
 ```
 
-コンパイル時の例外送出と補足はほぼ実行時と同様に動作します。
+コンパイル時の例外送出と捕捉はほぼ実行時と同様に動作します。
 
-捕捉されない例外が発生した場合、実行時はプログラムが終了されますが、コンパイル時はコンパイルエラーとなります。コンパイル中に送出された例外はすべて補足されなければなりません。したがって、メタ関数のエラーとはコンパイル時に例外が捕捉されなかったことによるコンパイルエラーです。
+捕捉されない例外が発生した場合、実行時はプログラムが終了されますが、コンパイル時はコンパイルエラーとなります。コンパイル中に送出された例外はすべて捕捉されなければなりません。したがって、メタ関数のエラーとはコンパイル時に例外が捕捉されなかったことによるコンパイルエラーです。
 
 ```cpp
 consteval bool example() {
@@ -1718,7 +1724,7 @@ consteval bool example() {
 static_assert(example()); // ok、trueを返す
 ```
 
-`meta::exception`は`std::execption`の派生クラスであり、次のようなインターフェースが定義されています
+`meta::exception`は`std::exception`の派生クラスであり、次のようなインターフェースが定義されています
 
 ```cpp{style=cppstddecl}
 namespace std::meta {
@@ -1752,7 +1758,7 @@ namespace std::meta {
 
 `meta::exception`のコンストラクタはすべて`consteval`であり、コンパイル時にしか構築できません。コンストラクタ引数の`what`にはエラー理由・詳細を表す文字列を指定し、`from`にはエラー送出元の関数の映象を指定します。`what`の文字列としては`char8_t`文字列（UTF-8文字列）にも対応しています。
 
-ただし、`std::string_view`を受け取る方の文字列はUTF-8エンコーディングによる文字列に変換可能である必要があり、そうでない場合はコンパイルエラーになります（これは例外送出ではない）。`std::string_view`を受け取るコンストラクタでは、受け取った`what`を保持するとともに、それをUTF-8文字列に変換したものもの保持します。
+ただし、`std::string_view`を受け取る方の文字列はUTF-8エンコーディングによる文字列に変換可能である必要があり、そうでない場合はコンパイルエラーになります（これは例外送出ではない）。`std::string_view`を受け取るコンストラクタでは、受け取った`what`を保持するとともに、それをUTF-8文字列に変換したものも保持します。
 
 自分でメタ関数を作成する場合は、そのエラー報告のために`meta::exception`を手動で構築することになると思います。
 
@@ -1839,7 +1845,7 @@ namespace std::meta {
   concept reflection_range =
     ranges::input_range<R> &&
     same_as<ranges::range_value_t<R>, info> &&
-    same_as<remove_cvref_t<ranges::range_reference_t<R>>, info>;;
+    same_as<remove_cvref_t<ranges::range_reference_t<R>>, info>;
 }
 ```
 
@@ -2668,7 +2674,7 @@ static_assert(is_complete_type(^^U));
 
 関数名からすると列挙型の判定を行うようにも見えますが、ここでの列挙可能（enumerable）とはその型の構成要素（メンバや列挙子）をメタ関数経由で列挙できる状態の事を言います。
 
-クラス型と列挙型いずれにおいても完全型（定義が完了していれば）列挙可能です。2つ目の条件は、列挙型の定義内で列挙子の初期化子として使用された場合を弾くための条件で、列挙型の定義内ではその列挙型は列挙可能ではありません。
+クラス型と列挙型いずれにおいても完全型（定義が完了している状態）であれば列挙可能です。2つ目の条件は、列挙型の定義内で列挙子の初期化子として使用された場合を弾くための条件で、列挙型の定義内ではその列挙型は列挙可能ではありません。
 
 ```cpp
 class S;
@@ -2758,7 +2764,7 @@ static_assert(is_type_alias(^^vec<int>));
 
 ### 関数種別
 
-これらの関数は、何らかの関数表現する映象について、より詳細な関数種別の判定を行うものです。
+これらの関数は、何らかの関数を表現する映象について、より詳細な関数種別の判定を行うものです。
 
 ```cpp{style=cppstddecl}
 namespace std::meta {
@@ -2953,7 +2959,7 @@ static_assert(is_literal_operator_template(^^operator""_U));
 
 ### 変数ではないもの
 
-これらの関数は、映象が表現する変数についての判定を行うものです。
+これらの関数は、映象が表現する変数ではないもの（値・オブジェクト・構造化束縛）についての判定を行うものです。
 
 ```cpp{style=cppstddecl}
 namespace std::meta {
@@ -3192,7 +3198,7 @@ struct S {
 
 ### テンプレートの特殊化
 
-これらの関数は、テンプレートの特殊化についのクエリを行うものです。
+これらの関数は、テンプレートの特殊化についてのクエリを行うものです。
 
 ```cpp{style=cppstddecl}
 namespace std::meta {
@@ -3203,7 +3209,7 @@ namespace std::meta {
 }
 ```
 
-> `meta::has_template_argument(r)`
+> `meta::has_template_arguments(r)`
 
 この関数は、`r`が関数テンプレート・変数テンプレート・クラステンプレート・エイリアステンプレートの特殊化を表現している場合に`true`を返し、それ以外の場合に`false`を返します。
 
@@ -3606,7 +3612,7 @@ void f() {
 
 ## 型情報のクエリ
 
-映象が型を表現するものである場合に、その型に関する特性の判定を行いたいことは良くありそうです。映象から型を取り出すには後述のスプライス式を適切な場所で使用するなど少し面倒な方法しかありません。
+映象が型を表現するものである場合に、その型に関する特性の判定を行いたいことは良くありそうです。映象から型を取り出すには後述の象嵌を適切な場所で使用するなど少し面倒な方法しかありません。
 
 そこで、現在`<type_traits>`で定義されている型特性のメタ関数バージョンが用意されます。
 
@@ -3764,7 +3770,7 @@ namespace std::meta {
 }
 ```
 
-数が多いことと対応するメタ関数の動作が比較的知られていることから、細かく1つづつ説明はせずに共通する性質だけを説明します。
+数が多いことと対応するメタ関数の動作が比較的知られていることから、細かく1つずつ説明はせずに共通する性質だけを説明します。
 
 まず、これらのメタ関数は対応する型特性と同じ名前をしているか、元の名前+`_type`サフィックスの形の名前をしています。型特性関数は引数として型を受け取って型か値を`::type`/`::value`で返しますが、メタ関数は関数であり`meta::info`を受け取って`meta::info`か`bool`を返します。
 
@@ -3797,7 +3803,7 @@ using t = std::invoke_result_t<F, int, double, char>;
 これらのメタ関数の呼び出しに当たっては、対応する型特性の事前条件等の違反に対してエラーになる場合があります。具体的には次のいずれかの場合はメタ関数の呼び出しはエラーになります
 
 - メタ関数の`meta::info`型の引数`p`について、`meta::is_type(p)`が`false`になるものがある
-- メタ関数の`reflection_range`引数`r`について、`std::ranges​::​​all_of(​r, meta::is_type)`が`false`になる
+- メタ関数の`reflection_range`引数`r`について、`std::ranges::all_of(r, meta::is_type)`が`false`になる
 - 対応する型特性の適格要件（Mandates）を満たさない
 - 型の映象を返すメタ関数の呼び出しに際して、対応する型特性の特殊化に`::type`が存在しない
 - 値を返すメタ関数の呼び出しに際して（その戻り値型を`R`とすると）、対応する型特性の特殊化の`::value`の`R`型への変換が定数式で実行できない場合
@@ -3890,7 +3896,7 @@ namespace std::meta {
 
 これらの関数はそれぞれ、`meta::access_context`が保持するアクセス権について、アクセス元のスコープと経由しているクラスに関する映象を返します。
 
-C++のクラスのアクセ権は、直接のアクセス元（クラス、関数、名前空間）と、経由しているクラスの情報が重要になります。`.scope()`は前者に関する情報を返し、`.designating_class()`は後者に関する情報を返します。
+C++のクラスのアクセス権は、直接のアクセス元（クラス、関数、名前空間）と、経由しているクラスの情報が重要になります。`.scope()`は前者に関する情報を返し、`.designating_class()`は後者に関する情報を返します。
 
 例えば、グローバル名前空間からではクラスのプライベートメンバにアクセスできませんが、クラスのメンバ関数や`friend`関数からならアクセスできます。また、継承しているクラスの場合のメンバアクセス、特に`protected`メンバへのアクセスは継承階層のクラスに応じて変化します。
 
@@ -3911,7 +3917,7 @@ C++のクラスのアクセ権は、直接のアクセス元（クラス、関�
 
 ### アクセス権の取得
 
-アクセス権、すなわち`meta::access_context`オブジェクトは`meta::access_context`クラスの静的`costeval`メンバ関数で行います。これら以外の経路で`meta::access_context`のオブジェクトを作成する方法は現状ありません。
+アクセス権、すなわち`meta::access_context`オブジェクトの取得は`meta::access_context`クラスの静的`consteval`メンバ関数で行います。これら以外の経路で`meta::access_context`のオブジェクトを作成する方法は現状ありません。
 
 ```cpp{style=cppstddecl}
 namespace std::meta {
@@ -4005,7 +4011,7 @@ namespace std::meta {
 - `r`の表現するものの親クラスが不完全型
 - `r`が直接の基底クラス関係の場合、その派生クラスが不完全型
 
-基本的には`ctx.scope()`が指定するスコープからアクセスできるものに対して`true`を返します。このスコープによる判定では`friend`宣言も含考慮されます。
+基本的には`ctx.scope()`が指定するスコープからアクセスできるものに対して`true`を返します。このスコープによる判定では`friend`宣言も考慮されます。
 
 ```cpp
 consteval access_context fn() {
@@ -4222,8 +4228,8 @@ namespace std::meta {
     - 戻り値の直接の基底クラス関係は、`C`の定義の基底クラスリストに現れる順番で格納される
 - `meta::static_data_members_of(type, ctx)`: `meta::members_of(type, ctx)`の結果`std::vector`の各要素`e`について、`meta::is_variable(e)`であるものだけを残した`std::vector`
 - `meta::nonstatic_data_members_of(type, ctx)`: `meta::members_of(type, ctx)`の結果`std::vector`の各要素`e`について、`meta::is_nonstatic_data_member(e)`であるものだけを残した`std::vector`
-- `meta::subobjects_of(type, ctx)`: `meta::bases_of(type, ctx)`の結果に`meta::nonstatic_data_members_of(​type,​ ctx)`の結果を付け加えた`std::vector`
-- `meta::enumerators_of(type_enum)`: `meta::dealias(type_enum)`が表現する列挙型の各列挙子に対応する映象をその前言順で格納した`std::vector`
+- `meta::subobjects_of(type, ctx)`: `meta::bases_of(type, ctx)`の結果に`meta::nonstatic_data_members_of(type, ctx)`の結果を付け加えた`std::vector`
+- `meta::enumerators_of(type_enum)`: `meta::dealias(type_enum)`が表現する列挙型の各列挙子に対応する映象をその宣言順で格納した`std::vector`
 
 `meta::static_data_members_of()`、`meta::nonstatic_data_members_of()`、`meta::subobjects_of()`ではいずれも、内部で使用する別の関数から取得した`std::vector`の順序が（結果に残る要素については）維持された状態で返されます。
 
@@ -4235,7 +4241,7 @@ namespace std::meta {
 - `meta::subobjects_of(type, ctx)`: `meta::dealias(type)`が評価コンテキスト内で完全型のクラス型を表現していない場合
 - `meta::enumerators_of(type_enum)`: 次の両方を満たす場合
     - `meta::dealias(type_enum)`が列挙型を表現していない
-    - `meta::is_enumerable_type(​type_enum)`が`true`ではない場合
+    - `meta::is_enumerable_type(type_enum)`が`true`ではない場合
 
 ```cpp
 struct B1 {};
@@ -4264,7 +4270,7 @@ static_assert(enumerators_of(^^E).size() == 3);
 
 ### アクセス権の確認
 
-これらの関数は、指定されたアクセス権によってメンバ関数を列挙した際に、アクセスできないものが無いかどうかを判定するものです。
+これらの関数は、指定されたアクセス権によってメンバ等を列挙した際に、アクセスできないものが無いかどうかを判定するものです。
 
 ```cpp{style=cppstddecl}
 namespace std::meta {
@@ -4318,7 +4324,7 @@ void example() {
 
 直接の基底クラス関係とは、ある派生クラス`D`の基底クラスリストで指定されている各基底クラス`B`について、その順序対`(D, B)`として定義されます。`D`に対する`B`においては継承の継承のような間接継承をしている`B`は直接の基底クラス関係を持ちえません。
 
-単に型の映象（のリスト）ではなく派生クラスの情報も含んでいることで、スプライス式（後述）でコード要素に戻す際の妥当性を検証できるようになったり、同じクラスを複数回継承している場合などにその識別を行うことができます。
+単に型の映象（のリスト）ではなく派生クラスの情報も含んでいることで、象嵌（後述）でコード要素に戻す際の妥当性を検証できるようになったり、同じクラスを複数回継承している場合などにその識別を行うことができます。
 
 ```cpp
 struct B1 {};
@@ -4647,7 +4653,7 @@ namespace std::meta {
 - `meta::is_type(x)`が`true`: `typename [: x :]`
 - それ以外の場合: `([: x :])`
 
-スプライス式についてはスプライス式の章で解説しています。これは要するに、映象`x`の表現するものに合わせてスプライス式の形を調整するものです。
+象嵌（`[: x :]`）については5章で解説しています。これは要するに、映象`x`の表現するものに合わせて象嵌の形を調整するものです。
 
 > `meta::can_substitute(templ, arguments)`
 
@@ -4655,7 +4661,7 @@ namespace std::meta {
 
 この関数は、`Z<TARG-SPLICE(Args)...>`が有効なテンプレート名であり、その型が推論されていないプレースホルダ型を含む関数型を指すものではない場合に`true`を返し、それ以外の場合は`false`を返します。
 
-この関数は次の両方を満たす場合にエラーになります
+この関数は次のいずれかの場合にエラーになります
 
 - `templ`がテンプレートを表現していない
 - `arguments`内の全ての映象がテンプレート引数として使用可能なものを表現していない
@@ -4854,7 +4860,7 @@ constexpr auto r = substitute(^^fn, {reflect_object(n)}); // ok
 
 この関数は、`expr`の結果オブジェクトが型`T&`のNTTPとして使用するのに適していない場合にエラーになります。
 
-関数`f()`に対して`^^f`でも関数の詠唱を取得することはできます。この関数ではそれに加えて、関数ポインタなどを通してその参照のみが利用可能な場合に参照から関数の映象を取得することができます。
+関数`f()`に対して`^^f`でも関数の映象を取得することはできます。この関数ではそれに加えて、関数ポインタなどを通してその参照のみが利用可能な場合に参照から関数の映象を取得することができます。
 
 ```cpp
 void f(int) {}
@@ -4971,7 +4977,7 @@ int main() {
   
   // 非静的メンバの映象からメンバ関数ポインタを取り出す
   {
-    constexpr int (Person::*mem_ptr)() = extract<int (Person::*)()>(^^Person::speak);
+    constexpr int (Person::*mem_ptr)() const = extract<int (Person::*)() const>(^^Person::speak);
   
     Person p{.age = 25};
     assert((p.*mem_ptr)() == 25); // ✔
@@ -5000,7 +5006,7 @@ consteval T extract-value(info r);
 1. `V`がポインタ型であり
     - `T`と`V`が類似の型である、もしくは
     - `T`と`V`が共にポインタ型であり、`std::is_convertible_v<V, T>`が`true`
-2. `V`がポインタ型ではなく、`T`と`V`のCV修飾を除いた型がが同一である場合
+2. `V`がポインタ型ではなく、`T`と`V`のCV修飾を除いた型が同一である場合
 3. `V`が配列型、`T`がポインタ型であり、`std::remove_extent_t<V>*`と`T`が類似の型であり、かつ`r`が表現する値が`T`へ変換可能である場合
 4. `V`がクロージャ型、`T`がポインタ型であり、`r`が表現する値が`T`に変換可能である場合
 
@@ -5077,7 +5083,7 @@ C<"nope"> c2;                       // ng
 C<define_static_string("yay")> c3;  // ok
 ```
 
-また、詳細は後述しますが、展開分（expansion statements）における`std::vector`（`std::string`でも）を使用する際の制限を回避するために必須となります。
+また、詳細は後述しますが、展開文（expansion statements）における`std::vector`（`std::string`でも）を使用する際の制限を回避するために必須となります。
 
 ```cpp
 constexpr auto f() -> std::vector<int> { return {1, 2, 3}; }
@@ -5193,7 +5199,7 @@ namespace std::meta {
 
 どちらも、テンプレートの文脈（定数テンプレートパラメータやパラメータパック展開など）にそのまま接続できないことで使いにくさが生じるものです。
 
-これらの関数とは異なり昇格させた配列の映象を返す事によって、後述のスプライス式（`[: r :]`）を使用できるようになり、昇格させた配列をテンプレートの文脈へ引き渡しやすくなります。
+これらの関数とは異なり昇格させた配列の映象を返す事によって、後述の象嵌（`[: r :]`）を使用できるようになり、昇格させた配列をテンプレートの文脈へ引き渡しやすくなります。
 
 ```cpp
 // NTTPで使用可能な固定長文字列型
@@ -5220,7 +5226,7 @@ using D = Test<[:reflect_constant_string("foo"):]>; // ok
 using E = [:substitute(^^Test, {reflect_constant_string("foo")}):]; // ok
 ```
 
-スプライス式（`[: r :]`）の詳細は後述しますが、ここでは映象`r`の表現するものを取り出してコード要素として埋め込むようなものだと思ってください。
+象嵌（`[: r :]`）の詳細は後述しますが、ここでは映象`r`の表現するものを取り出してコード要素として埋め込むようなものだと思ってください。
 
 `meta::substitute(r, v)`はテンプレートの映象`r`に対して`v`の映象の表現するものをテンプレートパラメータとして置換したテンプレートの特殊化の映象を返すものです。
 
@@ -5538,7 +5544,7 @@ constexpr auto r2 = substitute(^^fn, {object_of(^^n)});     // ok
 一方で、`meta::constant_of()`と`meta::reflect_constant()`の返すオブジェクトの映象はあくまで定数値としてオブジェクトを扱うため、このような用途に使用できません（その値はprvalueとなります）。
 
 ```cpp
-constexpr int N = 0
+constexpr int N = 0;
 constexpr auto r3 = substitute(^^fn, {reflect_constant(N)});  // ng
 constexpr auto r4 = substitute(^^fn, {constant_of(^^N)});     // ng
 ```
@@ -5889,7 +5895,7 @@ int main() {
 
 ### クラスのメンバアクセス
 
-象嵌式（最初の形式）はクラスのメンバアクセスにおいても使用することができます。このとき、`.`と`->`の両演算子によるメンバアクセス`o.m`と`p->m`においてどちらのオペランドに対してもスプライス式を指定することができます。
+象嵌式（最初の形式）はクラスのメンバアクセスにおいても使用することができます。このとき、`.`と`->`の両演算子によるメンバアクセス`o.m`と`p->m`においてどちらのオペランドに対しても象嵌式を指定することができます。
 
 ```cpp
 struct S {
@@ -5916,7 +5922,7 @@ struct S {
     std::println("S::f()");
   }
 
-  static inline N = 10;
+  static inline int N = 10;
 };
 
 int main() {
@@ -6001,7 +6007,7 @@ struct S2 {
 };
 
 int main() {
-  const S s[];
+  const S s{};
 
   s.[:^^S::f:](); // ng、非constメンバ関数の呼び出し
   s.[:^^S2::n:];  // ng、別のクラスのメンバへのアクセス
@@ -6099,7 +6105,7 @@ int main() {
 ```cpp
 template<typename T>
 concept C = requires {
-  typename C::type;     // 入れ子型::typeの要件
+  typename T::type;     // 入れ子型::typeの要件
   typename [: T::r :];  // T::rが映象でありその象嵌が型を示す場合に満たされる
   typename [: T::r :]<int>;  // T::rがZ<int>が型となるようなテンプレートZの映象である場合に満たされる
 };
@@ -6111,7 +6117,7 @@ concept C = requires {
 template<typename T>
 concept C = requires {
   typename [: T::r :];
-}
+};
 
 struct S {
   static constexpr std::meta::info r = ^^int;
@@ -6324,7 +6330,7 @@ using T4 = S<typename [:^^C:]>; // ng
 象嵌でこれを行う方法はありませんが、`std::meta::substitute()`を使用すれば同等の事を行えます。
 
 ```cpp
-using std::meta;
+using namespace std::meta;
 
 using T = [:substitute(^^S, {^^C}):]; // ok、S<C>と等価
 ```
@@ -6396,7 +6402,7 @@ int fn() {
   // [:R:]はテンプレートパラメータ依存の象嵌
   namespace Alias = [:R:];
 
-  // Aliaseは依存名前空間エイリアス
+  // Aliasは依存名前空間エイリアス
   return typename Alias::T{};
 }
 
@@ -6432,7 +6438,7 @@ void fn() {
 `std::meta::members_of()`などを使用するとクラスのコンストラクタの映象を取得することができます。しかし、コンストラクタの映象を象嵌することはC++26では禁止されています。
 
 ```cpp
-using std::meta;
+using namespace std::meta;
 
 struct S {
   S(int) {}
@@ -6466,11 +6472,11 @@ namespace B {
 
 これは、このような場合に`B::A`とすべきか`::A`の再オープンとすべきか、あるいはそのユースケースが不透明であったためです。
 
-### `using enum`/`usin namespace`ディレクティブてのテンプレートパラメータ依存の象嵌の使用
+### `using enum`/`using namespace`ディレクティブでのテンプレートパラメータ依存の象嵌の使用
 
 `using enum`ディレクティブはC++20の導入時点から、その列挙型として依存型を指定することはできませんでした。
 
-この制限がテンプレートパラメータ依存の象嵌に対しても拡張され、また`usin namespace`ディレクティブにも導入されます。
+この制限がテンプレートパラメータ依存の象嵌に対しても拡張され、また`using namespace`ディレクティブにも導入されます。
 
 ```cpp
 template <std::meta::info R>
@@ -6668,7 +6674,7 @@ void print_all(Ts... elems) {
 
 この`expansion-initializer`が`range`であるというのは厳密には正しくないのですが、範囲`for`文でイテレーション可能なものであれば反復展開文として処理されます。
 
-列挙展開文は`range`の各要素に対して次のように展開されます
+反復展開文は`range`の各要素に対して次のように展開されます
 
 ```cpp
 {
@@ -6713,17 +6719,17 @@ template for (constexpr auto elem : std::array{1, 2, 3}) {
   constexpr auto begin = range.begin();
 
   {
-    constexpr auto iter = begin + std​::​ptrdiff_t{0};
+    constexpr auto iter = begin + std::ptrdiff_t{0};
     constexpr auto elem = *iter;
     std::println("{}", elem);
   }
   {
-    constexpr auto iter = begin + std​::​ptrdiff_t{1};
+    constexpr auto iter = begin + std::ptrdiff_t{1};
     constexpr auto elem = *iter;
     std::println("{}", elem);
   }
   {
-    constexpr auto iter = begin + std​::​ptrdiff_t{2};
+    constexpr auto iter = begin + std::ptrdiff_t{2};
     constexpr auto elem = *iter;
     std::println("{}", elem);
   }
@@ -6763,7 +6769,7 @@ int main() {
 ただし、展開文による展開そのものはコンパイル時に行われるものの、展開後の文はそれとは別のタイミングの実行時に実行される（可能性がある）ため、コンパイル時の`std::vector`を実行時に持ち越すことができない問題が発生します。
 
 ```cpp
-using std::meta;
+using namespace std::meta;
 
 struct S {
   int n;
@@ -6792,7 +6798,7 @@ int main() {
 これはC++のコンパイル時実行がコンパイル時に割り当てたメモリを実行時に持ち越す方法を提供していないことが原因です。この解決は模索されているもののC++26には間に合わないため、`<meta>`にある`std::define_static_array()`（あるいは`std::define_static_string()`）が当座の回避策として使用できます。
 
 ```cpp
-using std::meta;
+using namespace std::meta;
 
 struct S {
   int n;
@@ -6913,7 +6919,7 @@ int main() {
 例えば、映象のリストを返すメタ関数のイテレーションを通常の`for`で行う場合、`for`文の本体およびその実行は定数式である必要があります。この制限により、メタ関数の呼び出しと実行時処理（`std::println()`など）を同時に記述することができません。
 
 ```cpp
-using std::meta;
+using namespace std::meta;
 
 struct S {
   int n;
@@ -7144,7 +7150,7 @@ void g() {
 }
 ```
 
-`consteval`ブロック内部は`costeval`ラムダ式の内部であるため、`consteval`関数内部と同等です。その内部は必ず定数式となり、ブロックの実行は必ず定数式の一連の評価の中に位置づけられます。
+`consteval`ブロック内部は`consteval`ラムダ式の内部であるため、`consteval`関数内部と同等です。その内部は必ず定数式となり、ブロックの実行は必ず定数式の一連の評価の中に位置づけられます。
 
 ```cpp
 consteval {
@@ -7161,7 +7167,7 @@ constexpr void f() {
 }
 ```
 
-`consteval`ブロック内部はラムダ式の内部でにあることにより、関数ローカルスコープでできないことは`consteval`ブロック内でもできません。
+`consteval`ブロック内部はラムダ式の内部にあることにより、関数ローカルスコープでできないことは`consteval`ブロック内でもできません。
 
 ```cpp
 consteval {
@@ -7187,7 +7193,7 @@ consteval {
 
 # `define_aggregate`
 
-C++26の静的リフレクション機能においてコード生成のための主要な機能はスプライス式です。C++26ではクエリ方法の整備がメインでコード生成側の機能の整備はC++29以降で本格化する予定ですが、C++26で利用可能なコード生成機能のもう一つがライブラリ関数である`meta::define_aggregate()`です。
+C++26の静的リフレクション機能においてコード生成のための主要な機能は象嵌です。C++26ではクエリ方法の整備がメインでコード生成側の機能の整備はC++29以降で本格化する予定ですが、C++26で利用可能なコード生成機能のもう一つがライブラリ関数である`meta::define_aggregate()`です。
 
 `meta::define_aggregate()`は定義を持たない（まだ不完全型な）クラス型（共用体・構造体を含む）の定義を完成させる関数です。前章の`consteval`ブロックと組み合わせると、ほぼ任意の場所でクラス型の定義を生成することができます。
 
@@ -7316,7 +7322,7 @@ constexpr info r1 = data_member_spec(^^int, { .name = "n", .alignment = 4 });
 constexpr info r2 = data_member_spec(^^int, { .name = "n" });
 ```
 
-指定の際は指示付き初期化を使用することが推奨されますが、この場合はC++の指示付き初期化の制限に従って初期化はメンバの宣言順に指定する必要があります。初期化は任意の省略でき、その場合は指定なし（空）になります。
+指定の際は指示付き初期化を使用することが推奨されますが、この場合はC++の指示付き初期化の制限に従って初期化はメンバの宣言順に指定する必要があります。初期化は任意に省略でき、その場合は指定なし（空）になります。
 
 ```cpp
 data_member_spec(
@@ -7348,12 +7354,12 @@ data_member_spec(
 - `NUA`: `options.no_unique_address`の値
 - `ANN`: `options.annotations`の各要素`r`に対する`meta::constant_of(r)`の列
 
-この関数は次の条件が全て満たされない場合にエラーになります
+この関数は次の条件のいずれかが満たされない場合にエラーになります
 
 - `meta::dealias(type)`がオブジェクト型または参照型のいずれかを表現するもの
 - `options.name`が値を持つ場合、次のいずれかを満たす
-    - `std::holds_alternative<std::u8string>(options.name->contents)`が`true`であり、`std::get<std::u8string>(​options.name->contents)`がUTF-8として解釈した際に識別子として有効なトークン列である
-    - `std::holds_alternative<std::string>(options.name->contents)`が`true`であり、`std::get<std::string>(​options.name->contents)`が`char`のエンコーディングで解釈した際に識別子として有効なトークン列である
+    - `std::holds_alternative<std::u8string>(options.name->contents)`が`true`であり、`std::get<std::u8string>(options.name->contents)`がUTF-8として解釈した際に識別子として有効なトークン列である
+    - `std::holds_alternative<std::string>(options.name->contents)`が`true`であり、`std::get<std::string>(options.name->contents)`が`char`のエンコーディングで解釈した際に識別子として有効なトークン列である
     - いずれの場合でも、ユニバーサル文字名などは処理されず、直接識別子の指定として扱われる
 - `options.name`が値を持たない場合、`options.bit_width`は値を持ち、`options.annotations`は空である
 - `options.bit_width`が値を持つ場合、その値を`V`として次のことが成り立つ
@@ -7649,7 +7655,7 @@ struct S1;
 
 struct S2 {
   consteval {
-    define_aggregate(^^S::N, { data_member_spec(^^int, { .name = "m" }) }); // ng
+    define_aggregate(^^S1, { data_member_spec(^^int, { .name = "m" }) }); // ng
   }
 };
 ```
@@ -7710,12 +7716,12 @@ static_assert(std::is_destructible_v<U> == false);
 static_assert(std::is_trivially_destructible_v<U> == false);
 ```
 
-共用体のデフォルトコンストラクタが暗黙に定義されるのは、そのメンバが全てトリビアルなデフォルトコンストラクタを持つ場合のみで、デストラクタがな暗黙に定義されるのはそのメンバが全てトリビアルなデストラクタを持つ場合でした。そしてその場合、デフォルトコンストラクタとデストラクタはトリビアルなものになります。
+共用体のデフォルトコンストラクタが暗黙に定義されるのは、そのメンバが全てトリビアルなデフォルトコンストラクタを持つ場合のみで、デストラクタが暗黙に定義されるのはそのメンバが全てトリビアルなデストラクタを持つ場合でした。そしてその場合、デフォルトコンストラクタとデストラクタはトリビアルなものになります。
 
 C++26からはこの制限が緩和され、多くの場合にデフォルトコンストラクタとデストラクタが削除されず、トリビアルになりやすくなります。具体的には
 
 - 共用体のデフォルトコンストラクタ: 常に定義され、デフォルトメンバ初期化子を持つメンバが存在しない場合にのみトリビアルになる
-- 共用体のデフォルトデストラクタ: 次のいずれか
+- 共用体のデストラクタ: 次のいずれか
     - ユーザー定義のデフォルトコンストラクタが存在する、あるいはデフォルトコンストラクタの呼び出しが失敗するような場合: 削除される
     - デフォルトメンバ初期化子を持つメンバが存在し、そのメンバのデストラクタがトリビアルではない場合: 削除される
     - それ以外の場合: トリビアルに定義される
@@ -7781,7 +7787,7 @@ struct S<int> {
 int main() {
   S<int> s{ .m = 10 };
   s.m = 0;  // ok
-  s.t = 0:  // ng、プライマリテンプレートにしかない
+  s.t = 0;  // ng、プライマリテンプレートにしかない
 }
 ```
 
@@ -7901,12 +7907,12 @@ int main () {
   Permission user_perms = Permission::Read | Permission::Write | Permission::Execute;
 
   if ((user_perms & Permission::Read) == Permission::Read) {
-    std::println("Can read")
+    std::println("Can read");
   }
 
   Permission can_read_and_write = Permission::Read | Permission::Write;
   if ((user_perms & can_read_and_write) == can_read_and_write) {
-    std::println("Can read and write")
+    std::println("Can read and write");
   }
 }
 ```
@@ -7997,7 +8003,7 @@ int main() {
   s.[:member_number(5):] = 42;  // ng
 ```
 
-## tuple/varinatの実装
+## tuple/variantの実装
 
 `std::tuple`は任意の型を任意の個数受け取って内部に保持する型ですが、これは素直に実装することが難しく（パラメータパックを展開して直接メンバ宣言できないため）、実際は継承を駆使した複雑な実装が行われています。
 
@@ -8074,7 +8080,7 @@ int main() {
 10, 2
 ```
 
-`std::variant`も、保存先が`union`になっただけで`std::tuple`と同じような実装の問題を抱えていますが。こちらも近しいアプローチでリフレクション機能によって実装できるようになります。
+`std::variant`も、保存先が`union`になっただけで`std::tuple`と同じような実装の問題を抱えていますが、こちらも近しいアプローチでリフレクション機能によって実装できるようになります。
 
 ```cpp
 template<typename... Ts>
