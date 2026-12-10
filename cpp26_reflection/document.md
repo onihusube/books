@@ -1,5 +1,5 @@
 ---
-title: C++26 リフレクション
+title: C++26 静的リフレクション
 author: onihusube
 date: 2026/12/30
 geometry:
@@ -6524,17 +6524,6 @@ constexpr S s = {.[:^^S::a:] = 2};  // ng
 
 現時点ではテンプレートパラメータに依存する象嵌について実装経験が足りていないため、現時点でのテンプレートパラメータに依存する象嵌に関しての問題等を確認した後で、改めて許可される予定です。
 
-## memo
-
-move-eligible splice-expression
-
-クラスの非静的データメンバまたは暗黙的オブジェクトメンバ関数を指定するid式またはスプライス式は、以下の場合にのみ使用できる。
-
-- (4.3) そのid式またはスプライス式が非静的データメンバを指定しており、かつ、それが評価されないオペランド内に現れる場合。
-
-12.2.3 [over.match.viable] Viable functions
-　オーバーロードの解決に関して
-
 # リフレクション機能によるメタプログラミングを支援する言語機能
 
 この章では、静的リフレクション機能と非常に関連するC++26で追加された2つの言語機能について紹介します。
@@ -7491,6 +7480,38 @@ int main() {
 
 任意の場所から呼び出せるようにすると、定義が完成されるタイミングとテンプレートのインスタンス化やSFINAE判定、他の定数式評価やメタ関数の判定タイミングなどと複雑に干渉するため、ある程度評価タイミングが自明かつ規定されている`consteval`ブロック内からの生成のみが許可されています。
 
+ただし、これは`meta::define_aggregate()`を別の関数内で呼び出しできないということではなく、`meta::define_aggregate()`を評価する一連の定数式（評価コンテキスト）が`consteval`ブロックであれば良いということです。
+
+```cpp
+template <info R>
+consteval void f() {
+  // まだ評価されない
+  define_aggregate(R, { data_member_spec(^^int, { .name = "m" }) });
+}
+
+struct S;
+
+consteval {
+  f<^^S>();  // ok、Sの定義が生成される
+}
+```
+
+この場合、`f()`内の`meta::define_aggregate()`の呼び出しにおいてはその評価コンテキスト内から生成対象のクラス宣言が見えていればよく、このような場合の評価コンテキストには`meta::define_aggregate()`を呼び出している関数の呼び出し地点（上記例では`f<^^S>()`の呼び出し地点）も含まれます。
+
+これは`f()`が関数テンプレートではなくても同様です。
+
+```cpp
+consteval void f(info R) {
+  define_aggregate(R, { data_member_spec(^^int, { .name = "m" }) });
+}
+
+struct S;
+
+consteval {
+  f(^^S);  // ok、Sの定義が生成される
+}
+```
+
 ### 宣言の注入場所、スコープ
 
 `meta::define_aggregate()`の評価によって注入された宣言（injected declaration）は、その呼び出しを行っている定数式の直後に注入されます。`meta::define_aggregate()`は`consteval`ブロックからしか呼び出せないため、注入された宣言はその呼び出しを行っている`consteval`ブロックの直後に注入されます。
@@ -7582,6 +7603,46 @@ void f() {
 }
 ```
 
+この場合の異なるスコープには`consteval`ブロック自身も含まれます。すなわち、`consteval`ブロックの中にある`consteval`ブロックは異なるスコープとみなされます。これは`consteval`ブロックが実質ラムダ式の関数呼び出し演算子のスコープであるためです。
+
+```cpp
+struct S1;
+
+consteval {
+  consteval {
+    // このconstevalブロックはS1と同じスコープではない
+    define_aggregate(^^S1, { data_member_spec(^^int, { .name = "m" }) }); // ng
+  }
+}
+
+template <std::meta::info R>
+consteval void f() {
+  // 評価はインスタンス化まで遅延される
+  consteval { 
+    define_aggregate(R, { data_member_spec(^^int, { .name = "m" }) });
+  }
+}
+
+struct S2;
+
+consteval {
+  f<^^S2>(); // ng、S2とは異なる別の関数スコープから呼び出されている
+}
+
+consteval {
+  // ローカルクラス
+  struct S3;
+
+  // このconstevalブロックのスコープはS3よりも外側
+  define_aggregate(^^S3, { data_member_spec(^^int, { .name = "m" }) }); // ng
+
+  consteval {
+    // このconstevalブロックのスコープはS3と同じ
+    define_aggregate(^^S3, { data_member_spec(^^int, { .name = "m" }) }); // ok
+  }
+}
+```
+
 あるクラス内からそれより外部のクラス定義を生成することもできません。
 
 ```cpp
@@ -7602,55 +7663,6 @@ struct S {
     define_aggregate(^^S, { data_member_spec(^^int, { .name = "m" }) }); // ng
   }
 };
-```
-
-TODO: 規格書のコーナーケース
-
-```cpp
-template <std::meta::info R> consteval void tfn1() {
-  std::meta::define_aggregate(R, {});
-}
-
-struct S2;
-consteval { tfn1<^^S2>(); }  // OK
-
-template <std::meta::info R> consteval void tfn2() {
-  consteval { std::meta::define_aggregate(R, {}); }
-}
-
-struct S3;
-consteval { tfn2<^^S3>(); }
-  // error: function parameter scope of tfn2<^^S3> intervenes between the declaration of S3
-  // and the consteval block that produces the injected declaration
-
-template <typename> struct TCls {
-  struct S4;
-  static void sfn() requires ([] {
-    consteval { std::meta::define_aggregate(^^S4, {}); }
-    return true;
-  }()) { }
-};
-
-consteval { TCls<void>::sfn(); }
-  // error: TCls<void>::S4 is not enclosed by requires-clause lambda
-
-struct S5;
-struct Cls {
-  consteval { std::meta::define_aggregate(^^S5, {}); }
-    // error: S5 is not enclosed by class Cls
-};
-
-struct S6;
-consteval { // #1
-  struct S7; // local class
-  std::meta::define_aggregate(^^S7, {});
-      // error: consteval block #1 doesn't enclose itself, but encloses S7
-  consteval { // #2
-    std::meta::define_aggregate(^^S6, {});
-      // error: consteval block #1 encloses consteval block #2 but not S6
-    std::meta::define_aggregate(^^S7, {});  // OK, consteval block #1 encloses both #2 and S7
-  }
-}
 ```
 
 ### 重複呼び出し
@@ -7790,44 +7802,11 @@ consteval {
 }
 ```
 
-## memo
-
-injected declaration
-
-characteristic sequence
-
-injected declarationの生成は副作用（translation environment
-`consteval`ブロックではないコア定数式から注入宣言（injected declaration）が生成されることを禁止する。
-
-https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p2996r13.html#reachability-and-injected-declarations
-
-```cpp
-struct S; // この時点では不完全型
-
-consteval {
-    // S の定義を生成（評価コンテキスト内に合成ポイントが追加される）
-    define_aggregate(^^S, { data_member_spec(^^int, {.name="x"}) });
-
-    // この呼び出し時点では、評価コンテキスト内に S が完全型となった合成ポイントが存在するため true
-    static_assert(std::meta::is_complete_type(^^S));
-}
-```
-
 \clearpage
 
 # 実践例
 
 \clearpage
-
-# メモ
-
-TU-local（リフレクト式）
-
-[ 編集者注: 本稿全体を通じて、リフレクション（`std::meta::info` 型のオブジェクト）はあるソース構成要素を「表現」し、そのリフレクションをスプライスすることは当該ソース構成要素を「指し示す」ものとして記述しています。例えば、`^^int` は型 `int` を表現し、`[: ^^int :]` は型 `int` を指し示します。 ]
-
-コア定数式 ([expr.const]) としての式の評価中に、個々の演算子のオペランドと、順序付けされていない、または不定に順序付けされている個々の式の部分式の評価は、字句順に評価されます。
-
-13.8.3.4 [temp.dep.constexpr] Value-dependent expressions
 
 # 謝辞
 
