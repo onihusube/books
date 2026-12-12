@@ -8268,7 +8268,8 @@ int main(int argc, char** argv) {
   （https://hutorny.in.ua/projects/c/practical-c26-reflection-for-protobuf）
     - protobufのデシリアライザをリフレクション機能を用いて実装する例です
 - Can I memcpy This Type Across a Boundary? — Fanchen Su  
-  （https://github.com/CppCon/CppCon2026/blob/main/Presentations/Can_I_memcpy_This_Type_Across_a_Boundary.pdf）
+  （https://github.com/CppCon/CppCon2026/blob/main/Presentations/  
+    Can_I_memcpy_This_Type_Across_a_Boundary.pdf）
     - プロセス間の共有メモリのような場所でオブジェクトのバイト列をやり取りする際の検証をリフレクション機能を用いて行う例です
 - Zero Cost Scripting Languages For Game Engines With C++26 Reflection  
   （https://www.youtube.com/watch?v=_qGOijkWh8o）
